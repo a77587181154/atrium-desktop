@@ -1,7 +1,5 @@
-// Still pictures of windows for Stage Manager's strip: taken just before a window is put away
-// (a minimized window has nothing to show), on worker threads, since PrintWindow waits for the
-// window's app. A picture is small (about the size it is shown at), its corners rounded, with a soft
-// shadow of its own; both premultiplied BGRA, ready for Canvas::ImagePerspective.
+// Window pictures for Stage Manager and the minimize animation. Capture runs on a worker
+// because PrintWindow waits for the window's app. Only the strip needs a thumbnail and shadow.
 #pragma once
 
 #include "icon_image.h"
@@ -102,29 +100,37 @@ public:
     WindowSnapshots(const WindowSnapshots&) = delete;
     WindowSnapshots& operator=(const WindowSnapshots&) = delete;
 
-    // Pictures `window` at most maxWidth x maxHeight px, corners of `radius` px; with largeMax, also
-    // a large one (at most largeMax px either way, the window's own corners, no shadow).
-    void Request(HWND window, int maxWidth, int maxHeight, float radius, int largeMax = 0, bool urgent = false, uint64_t requestId = 0);
+    // Zero bounds omit that output. The large picture uses the window's own corners and no shadow.
+    struct Sizes {
+        int thumbnailWidth = 0, thumbnailHeight = 0;
+        float thumbnailRadius = 0;
+        int largeMax = 0;
+    };
+    void Request(HWND window, Sizes sizes, bool urgent = false, uint64_t requestId = 0);
     // Downsamples an existing `large` snapshot on the worker thread, announcing completion with `shrinkGen == gen`.
     void RequestShrink(HWND window, unsigned gen, std::shared_ptr<const WindowPicture> large, int largeMax);
     void SignalStop();
     bool WaitStop(DWORD timeoutMs) const;
     struct Result {
         HWND window = nullptr;
-        WindowPicture picture;
+        WindowPicture picture; // strip thumbnail, empty for large-only requests
         WindowPicture large; // ok only if asked for and taken
         unsigned shrinkGen = 0;
         WindowSnapshotKey key{};
         uint64_t requestId = 0;
         RECT frame{}; // extended frame when capture began, before any concurrent resize
+
+        bool HasPicture() const { return picture.ok || large.ok; }
     };
     std::vector<Result> Take();
+
+    // Both PrintWindow and Windows.Graphics.Capture supply a BGRA frame to this step.
+    static Result BuildPictures(const uint8_t* src, int width, int height, int stride, Sizes sizes, float windowRadius);
 
 private:
     struct Job {
         HWND window = nullptr;
-        int maxWidth = 0, maxHeight = 0, largeMax = 0;
-        float radius = 0.0f;
+        Sizes sizes;
         WindowSnapshotKey key{};
         uint64_t requestId = 0;
     };

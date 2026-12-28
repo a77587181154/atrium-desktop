@@ -354,7 +354,7 @@ void StageManager::Foresee()
 void StageManager::RequestPicture(HWND window, bool urgent)
 {
     const float s = PopupScale(WorkArea());
-    snapshots_.Request(window, int(kBoxW * kPictureScale * s), int(kBoxH * kPictureScale * s), kPictureRadius * kPictureScale * s, kLargeMax, urgent);
+    snapshots_.Request(window, {int(kBoxW * kPictureScale * s), int(kBoxH * kPictureScale * s), kPictureRadius * kPictureScale * s, kLargeMax}, urgent);
 }
 
 void StageManager::SetLarge(Flight& f)

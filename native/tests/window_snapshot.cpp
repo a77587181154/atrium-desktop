@@ -19,6 +19,7 @@ using atrium::kPicturePad;
 using atrium::Smaller;
 using atrium::SoftShadow;
 using atrium::WindowPicture;
+using atrium::WindowSnapshots;
 
 struct NotifyWindowGuard {
     HWND hwnd = nullptr;
@@ -158,6 +159,24 @@ std::vector<atrium::WindowSnapshots::Result> WaitForSnapshotBatch(atrium::Window
     }
 }
 
+TEST(WindowSnapshotTest, MinimizeSkipsThumbnailAndKeepsTheStageFlightImage)
+{
+    constexpr int kW = 160, kH = 100, kStride = (kW + 2) * 4;
+    const auto frame = MakePatternBgra(kW + 2, kH, kStride);
+    const auto* src = frame.data() + 4; // PrintWindow crop with the original row stride
+    const auto stage = WindowSnapshots::BuildPictures(src, kW, kH, kStride, {48, 48, 5.f, 80}, 12.f);
+    ExpectMatch(stage.picture, LegacyReference(src, kW, kH, kStride, 48, 30, 5.f, true), "strip thumbnail");
+    ExpectMatch(stage.large, LegacyReference(src, kW, kH, kStride, 80, 50, 6.f, false), "stage flight");
+
+    const auto minimize = WindowSnapshots::BuildPictures(src, kW, kH, kStride, {.largeMax = 80}, 12.f);
+    EXPECT_TRUE(minimize.HasPicture());
+    EXPECT_FALSE(minimize.picture.ok);
+    EXPECT_TRUE(minimize.picture.image.Empty());
+    EXPECT_TRUE(minimize.picture.shadow.Empty());
+    ExpectMatch(minimize.large, stage.large, "minimize flight");
+    EXPECT_FLOAT_EQ(minimize.large.corner, 6.f);
+}
+
 TEST(WindowSnapshotTest, SameSizeNonTightStride)
 {
     // 1. Same-size fast path with non-tight stride and varying source alpha (0, 128, 255).
@@ -263,7 +282,7 @@ TEST(WindowSnapshotTest, AsyncRequestShrink)
     // Verify two RequestShrink calls coalesce (or preserve valid shrinkGen) and never suppress Request() on the same HWND.
     snapshots.RequestShrink(notify.hwnd, 11, large, 100);
     snapshots.RequestShrink(notify.hwnd, 12, large, 100);
-    snapshots.Request(notify.hwnd, 64, 48, 4.f, 0, true);
+    snapshots.Request(notify.hwnd, {64, 48, 4.f}, true);
 
     bool sawCapture = false;
     unsigned lastShrinkGen = 0;
@@ -341,7 +360,7 @@ TEST(WindowSnapshotTest, CornerBoundsAndStop)
     bool stopped = false;
     {
         atrium::WindowSnapshots snapshots(notify.hwnd, WM_APP + 78);
-        snapshots.Request(notify.hwnd, 64, 48, 0.f, 0, false);
+        snapshots.Request(notify.hwnd, {64, 48});
         snapshots.SignalStop();
         stopped = snapshots.WaitStop(1000);
     }
@@ -355,7 +374,7 @@ TEST(WindowSnapshotTest, RequestIdPropagationAndUrgentFollowUp)
     ASSERT_NE(notify.hwnd, nullptr) << "CreateWindowExW message-only window failed";
 
     atrium::WindowSnapshots snapshots(notify.hwnd, kMsg);
-    snapshots.Request(notify.hwnd, 64, 48, 4.f, 0, true, 77);
+    snapshots.Request(notify.hwnd, {.largeMax = 1600}, true, 77);
     const auto firstBatch = WaitForSnapshotBatch(snapshots, notify.hwnd, kMsg, 2000);
     ASSERT_EQ(firstBatch.size(), 1u);
     EXPECT_EQ(firstBatch[0].window, notify.hwnd);
@@ -363,8 +382,8 @@ TEST(WindowSnapshotTest, RequestIdPropagationAndUrgentFollowUp)
 
     // A non-urgent Watch() request followed immediately by an urgent Minimize() request on the same HWND
     // must always deliver a result with requestId == 202 (coalesced in queue or queued behind in-flight capture).
-    snapshots.Request(notify.hwnd, 64, 48, 4.f, 0, false, 101);
-    snapshots.Request(notify.hwnd, 64, 48, 4.f, 0, true, 202);
+    snapshots.Request(notify.hwnd, {.largeMax = 1600}, false, 101);
+    snapshots.Request(notify.hwnd, {.largeMax = 1600}, true, 202);
 
     bool saw202 = false;
     const ULONGLONG deadline = GetTickCount64() + 3000;

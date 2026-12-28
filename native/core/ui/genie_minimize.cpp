@@ -607,7 +607,7 @@ void GenieMinimize::Watch()
             return;
     }
     meta.taken = now;
-    snapshots_.Request(root, 64, 64, 0, LargePictureMax(root));
+    snapshots_.Request(root, {.largeMax = LargePictureMax(root)});
 }
 
 void GenieMinimize::PlaceOverlay(const RECT& bounds)
@@ -719,7 +719,7 @@ bool GenieMinimize::Minimize(HWND window, std::function<void()> minimize)
     pending_ = window;
     pendingRequestId_ = ++nextSnapshotRequestId_;
     pendingMinimize_ = std::move(minimize);
-    snapshots_.Request(window, 64, 64, 0, LargePictureMax(window), true, pendingRequestId_);
+    snapshots_.Request(window, {.largeMax = LargePictureMax(window)}, true, pendingRequestId_);
     SetTimer(surface_.Hwnd(), kFreshTimer, kFreshMs, nullptr);
     return true;
 }
