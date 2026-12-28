@@ -417,11 +417,13 @@ TEST_F(ShellkitTest, RecentWatcherPostsOnDirectoryChange)
     ASSERT_NE(win.hwnd, nullptr);
 
     recent::Watcher watcher(win.hwnd, NotifyWindow::kWatchMsg, tmp.path.wstring());
-    win.PumpFor(80);
+    const ULONGLONG deadline = GetTickCount64() + 3000;
+    while (!watcher.Ready() && GetTickCount64() < deadline)
+        win.PumpFor(10);
+    ASSERT_TRUE(watcher.Ready()) << "Recent directory watch was not registered";
     const int before = win.watchCount.load(std::memory_order_relaxed);
 
     WriteSizedFile(tmp.path / L"sample.lnk", 8);
-    const ULONGLONG deadline = GetTickCount64() + 3000;
     while (GetTickCount64() < deadline) {
         win.PumpFor(25);
         if (win.watchCount.load(std::memory_order_relaxed) > before)

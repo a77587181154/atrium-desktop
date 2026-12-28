@@ -61,6 +61,9 @@ public:
     Watcher(const Watcher&) = delete;
     Watcher& operator=(const Watcher&) = delete;
 
+    // Registration happens on the worker. Changes made before it succeeds can be missed.
+    bool Ready() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

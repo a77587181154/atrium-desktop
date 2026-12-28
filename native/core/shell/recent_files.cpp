@@ -443,6 +443,7 @@ struct Watcher::Impl {
     std::wstring dirOverride;
     winrt::handle stopEvent;
     std::atomic<bool> stop{false};
+    std::atomic<bool> ready{false};
     std::thread thread;
 
     Impl(HWND hwnd, UINT message, std::wstring overrideDir)
@@ -468,7 +469,7 @@ struct Watcher::Impl {
             thread.join();
     }
 
-    void Run() const
+    void Run()
     {
         const StaComScope com;
         std::wstring dir = dirOverride.empty() ? KnownRecentDir() : dirOverride;
@@ -484,6 +485,7 @@ struct Watcher::Impl {
             return;
         }
 
+        ready.store(true, std::memory_order_release);
         auto drainWatch = [&] {
             while (dirWatch != INVALID_HANDLE_VALUE && WaitForSingleObject(dirWatch, 0) == WAIT_OBJECT_0) {
                 if (FindNextChangeNotification(dirWatch) == FALSE) {
@@ -509,6 +511,7 @@ struct Watcher::Impl {
                 PostMessageW(notify, msg, 0, 0);
         }
 
+        ready.store(false, std::memory_order_release);
         if (dirWatch != INVALID_HANDLE_VALUE)
             FindCloseChangeNotification(dirWatch);
     }
@@ -517,5 +520,7 @@ struct Watcher::Impl {
 Watcher::Watcher(HWND notify, UINT msg, std::wstring watchDirOverride) : impl_(std::make_unique<Impl>(notify, msg, std::move(watchDirOverride))) {}
 
 Watcher::~Watcher() = default;
+
+bool Watcher::Ready() const { return impl_->ready.load(std::memory_order_acquire); }
 
 } // namespace atrium::recent
