@@ -38,19 +38,18 @@ bool IgnoredCover(HWND w, bool allowFullscreenRaise = false)
     const LONG_PTR style = GetWindowLongPtrW(w, GWL_STYLE);
     const LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
     const HWND fg = GetForegroundWindow();
-    RECT r{};
-    const bool coversMon = GetWindowRect(w, &r) && CoversMonitor(w, r);
+    const bool fullscreen = FillsScreen(w);
     const bool isFg = fg && w == fg;
     const bool ownerFg = fg && GetWindow(w, GW_OWNER) == fg;
-    if (ShouldIgnoreTopmostOverlayWindow(cls, style, ex, isFg, ownerFg, coversMon))
+    if (ShouldIgnoreTopmostCover(cls, style, ex, isFg, ownerFg, fullscreen))
         return true;
     // The window in front over its whole screen (a topmost capture layer or true full-screen
     // app) has the screen: the bar does not push itself over it (#264). A non-topmost maximized
     // app whose custom frame reaches the monitor edges (#326) is NOT exempt if the bar lost topmost.
-    if (!IsGameWindow(w) && coversMon) {
+    if (fullscreen && !IsShellChromeWindow(w) && !IsGameWindow(w)) {
         if ((ex & WS_EX_TOPMOST) != 0 && !(allowFullscreenRaise && IsEdgeSummonAllowlistedWindow(w)))
             return true;
-        if (!allowFullscreenRaise && (isFg || ownerFg) && FillsScreen(w))
+        if (!allowFullscreenRaise && (isFg || ownerFg))
             return true;
     }
     return IsCloakedWindow(w);
@@ -453,9 +452,12 @@ void Bar::PlaceWindows(const RECT& win, bool shown)
         ReapplyOwnCaptureExclusion();
 }
 
-bool ShouldIgnoreTopmostCover(std::wstring_view cls, LONG_PTR style, LONG_PTR exStyle, bool isForeground, bool ownerIsForeground)
+bool ShouldIgnoreTopmostCover(std::wstring_view cls, LONG_PTR style, LONG_PTR exStyle, bool isForeground, bool ownerIsForeground, bool fullscreen)
 {
-    return ShouldIgnoreTopmostOverlayWindow(cls, style, exStyle, isForeground, ownerIsForeground);
+    // Win+D can raise the desktop above a Dock that lost topmost. It must not veto the Dock's recovery.
+    if (cls == L"Progman" || cls == L"WorkerW")
+        return false;
+    return ShouldIgnoreTopmostOverlayWindow(cls, style, exStyle, isForeground, ownerIsForeground, fullscreen);
 }
 
 // Keeps the bar on top: hidden behind a full-screen app, below a revealed

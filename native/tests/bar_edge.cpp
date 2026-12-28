@@ -143,6 +143,17 @@ TEST(BarEdgeTest, BarWindowPlacementMargins)
     }
 }
 
+TEST(BarEdgeTest, ShowDesktopAllowsDockToRegainTopmost)
+{
+    // Explorer can bring either desktop host above the Dock during Win+D, even as the foreground window.
+    for (const auto* host : {L"Progman", L"WorkerW"}) {
+        EXPECT_FALSE(ShouldIgnoreTopmostCover(host, WS_POPUP, WS_EX_TOOLWINDOW, true, false, true));
+        EXPECT_FALSE(ShouldIgnoreTopmostCover(host, WS_POPUP, WS_EX_TOOLWINDOW, false, false, false));
+    }
+    EXPECT_TRUE(ShouldIgnoreTopmostCover(L"Shell_SecondaryTrayWnd", WS_POPUP, WS_EX_TOOLWINDOW, true, false, false));
+    EXPECT_TRUE(ShouldIgnoreTopmostCover(L"#32768", WS_POPUP, WS_EX_TOPMOST, true, false, true));
+}
+
 TEST(BarEdgeTest, TopmostCoverPolicyIgnoresMenusAndOverlays)
 {
     EXPECT_TRUE(ShouldIgnoreTopmostCover(L"#32768", 0, 0, false, false)) << "native menu class is ignored";

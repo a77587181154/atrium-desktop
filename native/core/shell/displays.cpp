@@ -75,16 +75,24 @@ bool IsDesktopShellWindow(HWND w)
     return !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW");
 }
 
-bool FillsMonitor(HWND window, HMONITOR monitor)
+bool FillsMonitor(HWND window, const MONITORINFO& mi)
 {
-    MONITORINFO mi{sizeof(mi)};
     RECT r{};
-    if (!window || !monitor || !GetMonitorInfoW(monitor, &mi) || !GetWindowRect(window, &r))
+    if (!GetWindowRect(window, &r) || r.left > mi.rcMonitor.left || r.top > mi.rcMonitor.top || r.right < mi.rcMonitor.right || r.bottom < mi.rcMonitor.bottom)
         return false;
+    // Maximized resize borders can reach every edge even when the visible frame only fills the work area.
+    if (!IsZoomed(window))
+        return true;
     RECT ext = r;
     DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &ext, sizeof(ext));
     const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
-    return IsFullscreenWindowBounds(r, ext, mi.rcMonitor, mi.rcWork, style, IsZoomed(window) != FALSE);
+    return IsFullscreenWindowBounds(r, ext, mi.rcMonitor, mi.rcWork, style, true);
+}
+
+bool FillsMonitor(HWND window, HMONITOR monitor)
+{
+    MONITORINFO mi{sizeof(mi)};
+    return window && monitor && GetMonitorInfoW(monitor, &mi) && FillsMonitor(window, mi);
 }
 
 bool IsExclusiveD3dOnMonitor(HMONITOR monitor)
@@ -199,9 +207,7 @@ bool HasTopmostCover(HMONITOR monitor, bool allowlistedExempt)
         GetWindowThreadProcessId(w, &pid);
         if (pid == selfPid || IsClickThroughLayered(ex) || IsCloakedWindow(w) || IsShellChromeWindow(w))
             continue;
-        RECT r{};
-        if (GetWindowRect(w, &r) && r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right &&
-            r.bottom >= mi.rcMonitor.bottom) {
+        if (FillsMonitor(w, mi)) {
             if (allowlistedExempt && IsEdgeSummonAllowlistedWindow(w))
                 continue;
             return true;
@@ -744,15 +750,7 @@ bool ShouldIgnoreTopmostOverlayWindow(std::wstring_view cls, LONG_PTR style, LON
 
 bool FillsScreen(HWND window)
 {
-    MONITORINFO mi{sizeof(mi)};
-    RECT r{};
-    if (!IsWindowVisible(window) || IsIconic(window) || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi) ||
-        !GetWindowRect(window, &r))
-        return false;
-    RECT ext = r;
-    DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &ext, sizeof(ext));
-    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
-    return IsFullscreenWindowBounds(r, ext, mi.rcMonitor, mi.rcWork, style, IsZoomed(window) != FALSE);
+    return IsWindowVisible(window) && !IsIconic(window) && FillsMonitor(window, MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
 }
 
 std::vector<TaskItem> TaskItemsForDisplay(const std::vector<TaskItem>& items, const std::wstring& mode, bool primary, HMONITOR monitor, HWND foreground,

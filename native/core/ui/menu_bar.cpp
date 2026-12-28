@@ -852,7 +852,7 @@ MenuBar::CoverScan MenuBar::ScanCoverAbove(bool scanAll) const
         RECT r{}, overlap{};
         if (!GetWindowRect(w, &r) || !IntersectRect(&overlap, &r, &rect_))
             continue;
-        const bool coversMon = CoversMonitor(w, r);
+        const bool coversMon = FillsScreen(w);
         const LONG_PTR style = GetWindowLongPtrW(w, GWL_STYLE);
         if (IsProtectedMenuBarCover(w, fg, style, ex, cls, coversMon, revealed_, visibility_.fullscreenHide)) {
             scan.protectedAbove = true;
