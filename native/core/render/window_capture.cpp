@@ -274,12 +274,15 @@ bool WindowFrameCapturer::Capture(HWND window, HANDLE stopEvent, DWORD timeoutMs
         return SetHr(HRESULT_FROM_WIN32(GetLastError()), hrOut);
     signal->active.store(true, std::memory_order_release);
     cleanup.signal = signal;
-    auto handler = Callback<ABI::Windows::Foundation::ITypedEventHandler<wgc::Direct3D11CaptureFramePool*, IInspectable*>>(
-        [sig = signal](wgc::IDirect3D11CaptureFramePool*, IInspectable*) -> HRESULT {
-            if (sig->active.load(std::memory_order_acquire) && sig->event)
-                SetEvent(sig->event);
-            return S_OK;
-        });
+
+    // CreateFreeThreaded delivers FrameArrived on its own thread and requires an agile handler.
+    using FrameHandler = ABI::Windows::Foundation::ITypedEventHandler<wgc::Direct3D11CaptureFramePool*, IInspectable*>;
+    using AgileHandler = Microsoft::WRL::Implements<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, FrameHandler, Microsoft::WRL::FtmBase>;
+    auto handler = Callback<AgileHandler>([sig = signal](wgc::IDirect3D11CaptureFramePool*, IInspectable*) -> HRESULT {
+        if (sig->active.load(std::memory_order_acquire) && sig->event)
+            SetEvent(sig->event);
+        return S_OK;
+    });
     if (!handler)
         return SetHr(E_OUTOFMEMORY, hrOut);
     if (!CheckDeviceHr(cleanup.pool->add_FrameArrived(handler.Get(), &cleanup.token), hrOut))
