@@ -76,11 +76,14 @@ internal readonly record struct GlassSpec(
     public int RiseInset => (int)MathF.Ceiling(WaveHeight); // extra room above the base shape
 
     // Mirror of ParamsFor() in bar.cpp. `scale` = target pixels per real DIP of the bar.
-    public static GlassSpec For(BarSettings s, double scale)
+    public static GlassSpec For(BarSettings s, double scale) => For(s.GlobalMaterial, scale) with { Radius = (float)(s.CornerRadius * scale) };
+
+    // Tiles bring their own corner radius. Only the material crosses to the rendering worker.
+    public static GlassSpec For(GlassMaterial s, double scale)
     {
         float tr = ((s.Tint >> 16) & 0xFF) / 255f, tg = ((s.Tint >> 8) & 0xFF) / 255f, tb = (s.Tint & 0xFF) / 255f;
         return new GlassSpec(
-            Radius: (float)(s.CornerRadius * scale),
+            Radius: 0,
             Edge: (float)(s.Edge * scale),
             Refract: (float)(s.Refraction * scale),
             Dispersion: (float)s.Dispersion,
@@ -103,14 +106,14 @@ internal static class GlassRenderer
 {
     // Each moving card owns transparent glass and its shadow, without pixels from the card in front.
     // scale > 0: tiles of a scaled-down desktop (the widget map), the glass scaled with them as DrawTiles does.
-    public static GlassOverlay[] CardOverlays(Backdrop bg, BarSettings material, double rs, IReadOnlyList<GlassTile> tiles, double scale = 0)
+    public static GlassOverlay[] CardOverlays(Backdrop bg, GlassMaterial material, double rs, IReadOnlyList<GlassTile> tiles, double scale = 0)
     {
         var result = new GlassOverlay[tiles.Count];
+        var glass = scale > 0 ? GlassSpec.For(material, scale * rs) : GlassSpec.For(material, rs) with { Rim = 0.12f };
         for (int i = 0; i < tiles.Count; i++)
         {
             var t = tiles[i];
-            var spec = scale > 0 ? GlassSpec.For(material, scale * rs) with { Radius = (float)(t.Radius * rs) }
-                                 : GlassSpec.For(material, rs) with { Radius = (float)(t.Radius * rs), Rim = 0.12f };
+            var spec = glass with { Radius = (float)(t.Radius * rs) };
             int inset = (int)spec.Inset, w = (int)Math.Round(t.W * rs), h = (int)Math.Round(t.H * rs);
             int pw = w + 2 * inset, ph = h + 2 * inset;
             byte[] px = new byte[pw * ph * 4];
@@ -121,7 +124,7 @@ internal static class GlassRenderer
     }
     private static readonly Vector2 Light = new(-0.6f, -0.8f);
 
-    public static float[] DrawTiles(Backdrop bg, byte[] pixels, BarSettings material, double scale, double rs,
+    public static float[] DrawTiles(Backdrop bg, byte[] pixels, GlassMaterial material, double scale, double rs,
                                     IReadOnlyList<GlassTile> tiles, GlassTile? bar)
     {
         Buffer.BlockCopy(bg.Base, 0, pixels, 0, pixels.Length);

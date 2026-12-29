@@ -189,7 +189,7 @@ public sealed partial class MainWindow
             }
             content.Child = layer;
             ContinuousCorners.Install(content);
-        }, overlays: true, scaled: true, material: s.ForSurface(MaterialSurface.Widgets), lastMaterial: s.ForSurface(MaterialSurface.Taskbar));
+        }, overlays: true, scaled: true, material: s.MaterialFor(MaterialSurface.Widgets), lastMaterial: s.MaterialFor(MaterialSurface.Taskbar));
     }
 
     private Canvas ScreenBar(BarGeometry bar, bool dark, double w, double h)

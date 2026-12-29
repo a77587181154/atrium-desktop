@@ -84,8 +84,17 @@ public sealed partial class MainWindow
         public long Stamp;
         public string? Material;
         public string? LocationKey;
-        public BarSettings? RenderedMaterial;
-        public int RenderedGen = -1;
+        public GalleryStyle? RenderedStyle;
+    }
+
+    private readonly record struct GalleryStyle(GlassMaterial Glass, string Material, string Mode, string Country, string Region,
+                                                string City, string Coords, string Timezone, int Generation);
+
+    private GalleryStyle GallerySettings()
+    {
+        var s = CurrentSettings;
+        return new(s.MaterialFor(MaterialSurface.Widgets), s.WidgetMaterial, s.WidgetLocationMode, s.WidgetLocationCountry,
+                   s.WidgetLocationRegion, s.WidgetLocationCity, s.WidgetLocationCoords, s.WidgetLocationTimezone, Photo.Generation);
     }
 
     private readonly List<GalleryPreview> _galleryStages = [];
@@ -102,7 +111,7 @@ public sealed partial class MainWindow
         stage.Child = new Viewbox { Stretch = Stretch.Fill, Child = holder };
         var preview = new GalleryPreview(c, stage, face, holder);
         _galleryStages.Add(preview);
-        stage.SizeChanged += (_, _) => RenderGalleryCard(preview);
+        stage.SizeChanged += (_, _) => RenderGalleryCard(preview, GallerySettings());
         var name = new TextBlock
         {
             Text = c.Name + " · " + Loc.T(c.Size switch { "small" => "Small", "medium" => "Medium", _ => "Large" }),
@@ -157,27 +166,15 @@ public sealed partial class MainWindow
     private void RefreshGallery()
     {
         if (_tilesStopped) return;
+        var style = GallerySettings();
         foreach (var preview in _galleryStages)
         {
-            if (preview.RenderedMaterial != null &&
-                preview.RenderedMaterial.SameMaterial(CurrentSettings.ForSurface(MaterialSurface.Widgets)) &&
-                preview.RenderedMaterial.WidgetMaterial == CurrentSettings.WidgetMaterial &&
-                preview.RenderedMaterial.WidgetLocationMode == CurrentSettings.WidgetLocationMode &&
-                preview.RenderedMaterial.WidgetLocationCountry == CurrentSettings.WidgetLocationCountry &&
-                preview.RenderedMaterial.WidgetLocationRegion == CurrentSettings.WidgetLocationRegion &&
-                preview.RenderedMaterial.WidgetLocationCity == CurrentSettings.WidgetLocationCity &&
-                preview.RenderedMaterial.WidgetLocationCoords == CurrentSettings.WidgetLocationCoords &&
-                preview.RenderedMaterial.WidgetLocationTimezone == CurrentSettings.WidgetLocationTimezone &&
-                preview.Stamp == WidgetFaces.Stamp(preview.Choice.Kind, "") &&
-                preview.RenderedGen == Photo.Generation)
-            {
-                continue;
-            }
-            RenderGalleryCard(preview);
+            if (preview.RenderedStyle == style && preview.Stamp == WidgetFaces.Stamp(preview.Choice.Kind, "")) continue;
+            RenderGalleryCard(preview, style);
         }
     }
 
-    private void RenderGalleryCard(GalleryPreview preview)
+    private void RenderGalleryCard(GalleryPreview preview, GalleryStyle style)
     {
         if (_tilesStopped) return;
         var (c, stage, face, viewport) = preview;
@@ -188,8 +185,7 @@ public sealed partial class MainWindow
         if (w <= 0 || h <= 0) return;
         double k = Math.Min((sw - 28) / w, (sh - 28) / h);
         if (!double.IsFinite(k) || k <= 0) return;
-        preview.RenderedMaterial = CurrentSettings.ForSurface(MaterialSurface.Widgets);
-        preview.RenderedGen = Photo.Generation;
+        preview.RenderedStyle = style;
         var tile = new GlassTile((sw - w * k) / 2, (sh - h * k) / 2, w * k, h * k, 22 * k);
         int mine = 0;
         mine = PostTiles(stage, sw, sh, k, [tile], null, frame => EnqueueGalleryApply(() =>
@@ -219,7 +215,7 @@ public sealed partial class MainWindow
             face.Height = tile.H;
             Canvas.SetLeft(face, tile.X);
             Canvas.SetTop(face, tile.Y);
-        }), material: preview.RenderedMaterial);
+        }), material: style.Glass);
     }
 
     private void EnqueueGalleryApply(Action apply)
@@ -259,7 +255,7 @@ public sealed partial class MainWindow
     // photo is kept alive after the batch.
     // LastMaterial: the last tile's, when it is another surface's glass (the bar under the widgets).
     private sealed record TileJob(object Target, int Id, double W, double H, double K, double Rs,
-                                  IReadOnlyList<GlassTile> Tiles, GlassTile? Bar, BarSettings Material, BarSettings? LastMaterial,
+                                  IReadOnlyList<GlassTile> Tiles, GlassTile? Bar, GlassMaterial Material, GlassMaterial? LastMaterial,
                                   Lazy<Photo> Photo, Action<TileFrame> Done, bool Overlays, bool Scaled);
     private readonly Lock _tileLock = new();
     private readonly Dictionary<object, TileJob> _pendingTiles = [];
@@ -299,8 +295,8 @@ public sealed partial class MainWindow
     // `material`: the settings the glass is drawn with (by default the global material's); `lastMaterial`,
     // with overlays only: the last tile's.
     private int PostTiles(object target, double w, double h, double k, IReadOnlyList<GlassTile> tiles, GlassTile? bar,
-                          Action<TileFrame> done, bool overlays = false, bool scaled = false, BarSettings? material = null,
-                          BarSettings? lastMaterial = null)
+                          Action<TileFrame> done, bool overlays = false, bool scaled = false, GlassMaterial? material = null,
+                          GlassMaterial? lastMaterial = null)
     {
         if (_tilesStopped || _session.Closed ||
             !double.IsFinite(w) || !double.IsFinite(h) || !double.IsFinite(k) ||
@@ -315,7 +311,7 @@ public sealed partial class MainWindow
         lock (_tileLock)
         {
             if (_tilesStopped) return mine;
-            _pendingTiles[target] = new TileJob(target, mine, w, h, k, rs, tiles, bar, material ?? CurrentSettings.Clone(), lastMaterial,
+            _pendingTiles[target] = new TileJob(target, mine, w, h, k, rs, tiles, bar, material ?? CurrentSettings.GlobalMaterial, lastMaterial,
                                                     Photo.Capture(), done, overlays, scaled);
             if (!_tilesBusy)
             {

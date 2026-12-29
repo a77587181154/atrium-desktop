@@ -238,7 +238,7 @@ public sealed partial class MainWindow
             if (_notifyBarScale > 0 && Math.Abs(_notifyBarScale - scale) > 0.001)
                 ResizeNotifyBar(bar, (float)(_notifyBarScale / scale));
             _notifyBarScale = scale;
-        }, overlays: true, scaled: true, material: CurrentSettings.ForSurface(MaterialSurface.Taskbar));
+        }, overlays: true, scaled: true, material: CurrentSettings.MaterialFor(MaterialSurface.Taskbar));
         return bar;
     }
 
@@ -890,8 +890,8 @@ public sealed partial class MainWindow
             Canvas.SetLeft(_mapBar, bar.X - pad);
             Canvas.SetTop(_mapBar, bar.Y - pad);
             Ready("widgets", photoGeneration);
-        }, overlays: true, scaled: true, material: CurrentSettings.ForSurface(MaterialSurface.Widgets),
-           lastMaterial: CurrentSettings.ForSurface(MaterialSurface.Taskbar));
+        }, overlays: true, scaled: true, material: CurrentSettings.MaterialFor(MaterialSurface.Widgets),
+           lastMaterial: CurrentSettings.MaterialFor(MaterialSurface.Taskbar));
 
         WidgetMap.Opacity = CurrentSettings.Widgets ? 1 : Design.ControlDisabledContent;
         ShowWidgetOptions();
