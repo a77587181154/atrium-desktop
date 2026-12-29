@@ -7,7 +7,6 @@
 #include <wrl/client.h>
 
 #include <cstdint>
-#include <vector>
 
 namespace ABI::Windows::Graphics::Capture { // NOLINT(readability-identifier-naming): Windows SDK ABI namespace
 struct IDirect3D11CaptureFrame;
@@ -15,10 +14,27 @@ struct IDirect3D11CaptureFrame;
 
 namespace atrium {
 
-struct CapturedWindowFrame {
-    int width = 0;
-    int height = 0;
-    std::vector<uint8_t> bgra;
+// Keep the independent staging texture mapped only while building the pictures.
+// The WGC frame and session can close before the CPU starts processing pixels.
+class CapturedWindowFrame {
+public:
+    CapturedWindowFrame() = default;
+    ~CapturedWindowFrame() { Reset(); }
+    CapturedWindowFrame(const CapturedWindowFrame&) = delete;
+    CapturedWindowFrame& operator=(const CapturedWindowFrame&) = delete;
+
+    void Reset();
+    HRESULT Map(ID3D11DeviceContext* context, ID3D11Texture2D* staging);
+    int Width() const { return width_; }
+    int Height() const { return height_; }
+    int Stride() const { return static_cast<int>(mapped_.RowPitch); }
+    const uint8_t* Data() const { return static_cast<const uint8_t*>(mapped_.pData); }
+
+private:
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;
+    D3D11_MAPPED_SUBRESOURCE mapped_{};
+    int width_ = 0, height_ = 0;
 };
 
 // Single-threaded Windows.Graphics.Capture helper for GPU-composited windows when PrintWindow

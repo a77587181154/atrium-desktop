@@ -407,7 +407,9 @@ bool Surface::HandleFrameMessage(UINT m, WPARAM w)
         }
         return false;
     case WM_SURFACE_FRAME:
-        if (visible_) {
+        // A synchronous redraw may already have finished the animation
+        // while the compositor was waiting for the next refresh.
+        if (visible_ && frameWanted_) {
             if (HasPendingUserInput())
                 InvalidateRect(hwnd_, nullptr, FALSE);
             else
@@ -808,8 +810,10 @@ void Surface::ResetDevice()
 // window would show only its glass. A device that keeps failing is not retried in a loop.
 void Surface::RetryFrame()
 {
-    if (++failedFrames_ <= 3 && visible_)
+    if (++failedFrames_ <= 3 && visible_) {
+        frameWanted_ = true;
         FramePump::Get().Want(hwnd_);
+    }
 }
 
 bool Surface::EnsureDevice()

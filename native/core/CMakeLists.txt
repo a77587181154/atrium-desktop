@@ -166,6 +166,7 @@ add_library(atrium_core_lib STATIC
     ui/buoy_model.cpp
     moonrise.cpp
     ui/moonrise_model.cpp
+    ui/moonrise_painter.cpp
     ui/launchpad.cpp
     ui/launchpad_categories_ui.cpp
     ui/launchpad_input.cpp

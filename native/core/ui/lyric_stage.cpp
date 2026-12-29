@@ -311,6 +311,7 @@ void LyricStage::SetStyle(const Style& style)
     if (style == style_)
         return;
     style_ = style;
+    measuredLine_ = SIZE_MAX;
     rows_.clear();
     ClearEchoes();
 }
@@ -320,6 +321,7 @@ void LyricStage::SetLyrics(std::shared_ptr<const Lyrics> lyrics)
     if (lyrics == lyrics_)
         return;
     lyrics_ = std::move(lyrics);
+    measuredLine_ = SIZE_MAX;
     translated_ = lyrics_ && std::ranges::any_of(lyrics_->lines, [](const LyricLine& line) { return !line.translation.empty(); });
     rows_.clear();
     ClearEchoes();
@@ -459,14 +461,21 @@ float LyricStage::Width(double posMs, float scale)
 {
     if (!lyrics_)
         return 0;
-    float width = 0;
-    const LyricLine& line = lyrics_->lines[IndexAt(posMs)];
+    const size_t index = IndexAt(posMs);
+    if (measuredLine_ == index && measuredScale_ == scale)
+        return measuredWidth_;
+    const LyricLine& line = lyrics_->lines[index];
     if (line.kind == LyricLine::Kind::Rest)
         return style_.size * (2 * kDotStep + 2 * kDotRadius);
     if (!dwrite_)
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwrite_.put()));
-    Layout({line.Text()}, style_.size * scale, width);
-    return width / scale;
+    float width = 0;
+    if (Layout({line.Text()}, style_.size * scale, width).empty())
+        return 0;
+    measuredLine_ = index;
+    measuredScale_ = scale;
+    measuredWidth_ = width / scale;
+    return measuredWidth_;
 }
 
 // Where the voice is on the line (px).
@@ -1113,6 +1122,16 @@ void LyricStage::PaintRow(Canvas& c, Row& row, float left, float right, float mi
         PaintBarRow(c, row, at, posMs, ink, blur);
 }
 
+void LyricStage::ReleaseDevice()
+{
+    picture_ = nullptr;
+    solid_ = nullptr;
+    motes_ = {};
+    rows_.clear();
+    ClearEchoes();
+    device_ = nullptr;
+}
+
 double LyricStage::Paint(Canvas& c, float left, float right, float mid, double posMs, bool playing, const LyricInk& cover)
 {
     if (!lyrics_ || right <= left)
@@ -1120,13 +1139,9 @@ double LyricStage::Paint(Canvas& c, float left, float right, float mid, double p
     winrt::com_ptr<ID2D1Device> device;
     c.D2D()->GetDevice(device.put());
     if (scale_ != c.scale || device != device_) { // laid out in pixels; the outlines are the device's
+        ReleaseDevice();
         scale_ = c.scale;
-        device_ = device;
-        picture_ = nullptr;
-        solid_ = nullptr;
-        motes_ = {};
-        rows_.clear();
-        ClearEchoes();
+        device_ = std::move(device);
     }
     if (!dwrite_)
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwrite_.put()));

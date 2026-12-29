@@ -528,6 +528,33 @@ TEST(GlassRenderTest, ExtendBackdropEdgesAndAlignedGrid)
     EXPECT_EQ(rb->origin.y, 69);
 }
 
+TEST(GlassRenderTest, FourBordersAndCornersMatchExplicitlyPaddedBackdrop)
+{
+    const Gpu gpu = Gpu::ForWarp();
+    GlassRenderer glass(GlassRenderer::Offscreen{}, gpu, kDefaultW, kDefaultH);
+    constexpr int kW = 97, kH = 43, kX = 71, kY = 25;
+    auto frame = [&](int w, int h, int dx, int dy) {
+        std::vector<uint8_t> pixels(size_t(w) * h * 4);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (size_t(y) * w + x) * 4;
+                pixels[i] = uint8_t(2 * std::clamp(x - dx, 0, kW - 1));
+                pixels[i + 1] = uint8_t(5 * std::clamp(y - dy, 0, kH - 1));
+                pixels[i + 3] = 255;
+            }
+        }
+        return MakeBgraTexture(gpu, w, h, pixels);
+    };
+    const auto cropped = frame(kW, kH, 0, 0);
+    const auto padded = frame(kFrameW, kFrameH, kX + 64, kY + 64);
+    GlassParams params = MakeDefaultParams();
+    params.blurMix = 1.f;
+    params.blurLod = 3.f;
+    const auto actual = RenderOffscreen(gpu, glass, cropped.get(), -kX, -kY, params);
+    const auto expected = RenderOffscreen(gpu, glass, padded.get(), 64, 64, params);
+    EXPECT_EQ(actual.pixels, expected.pixels);
+}
+
 TEST(GlassRenderTest, CompareShaderDetectsIdenticalAndChangedBackdrop)
 {
     const Gpu gpu = Gpu::ForWarp();

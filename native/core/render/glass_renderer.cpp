@@ -289,8 +289,10 @@ void GlassRenderer::CreateSizeDependent()
     roi_ = nullptr;
     roiSrv_ = nullptr;
     roiRtv_ = nullptr;
-    edgeSourceSrv_ = nullptr;
-    edgeSource_ = nullptr;
+    edgeRowsSrv_ = nullptr;
+    edgeRows_ = nullptr;
+    edgeColumnsSrv_ = nullptr;
+    edgeColumns_ = nullptr;
     hdrSourceSrv_ = nullptr;
     hdrSource_ = nullptr;
     Check(dev->CreateTexture2D(&td, nullptr, roi_.put()));
@@ -439,28 +441,32 @@ void GlassRenderer::ConvertHdrBackdrop(ID3D11Texture2D* frame, const D3D11_TEXTU
 void GlassRenderer::ExtendBackdropEdges(ID3D11Texture2D* frame, const D3D11_TEXTURE2D_DESC& source, int x, int y)
 {
     auto* ctx = gpu_.context.get();
-    if (!edgeSource_) {
-        // Reused local scratch, allocated only at a monitor edge. Captured
-        // textures need not have SHADER_RESOURCE binding, so copy their borders.
-        D3D11_TEXTURE2D_DESC td{roiW_, roiH_, 1, 1, source.Format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
-        Check(gpu_.device->CreateTexture2D(&td, nullptr, edgeSource_.put()));
-        Check(gpu_.device->CreateShaderResourceView(edgeSource_.get(), nullptr, edgeSourceSrv_.put()));
+    if (!edgeRows_) {
+        // Captured textures need not support shader reads. Only the two outer
+        // rows and columns are sampled when extending the monitor borders.
+        D3D11_TEXTURE2D_DESC td{roiW_, 2, 1, 1, source.Format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
+        Check(gpu_.device->CreateTexture2D(&td, nullptr, edgeRows_.put()));
+        Check(gpu_.device->CreateShaderResourceView(edgeRows_.get(), nullptr, edgeRowsSrv_.put()));
+        td.Width = 2;
+        td.Height = roiH_;
+        Check(gpu_.device->CreateTexture2D(&td, nullptr, edgeColumns_.put()));
+        Check(gpu_.device->CreateShaderResourceView(edgeColumns_.get(), nullptr, edgeColumnsSrv_.put()));
     }
     const int l = std::clamp(x, 0, int(source.Width) - 1), t = std::clamp(y, 0, int(source.Height) - 1);
     const int r = std::clamp(x + int(roiW_), 1, int(source.Width)), b = std::clamp(y + int(roiH_), 1, int(source.Height));
     const int width = r - l, height = b - t;
-    auto copy = [&](UINT dx, UINT dy, int left, int top, int right, int bottom) {
+    auto copy = [&](ID3D11Texture2D* dst, UINT dx, UINT dy, int left, int top, int right, int bottom) {
         D3D11_BOX box{UINT(left), UINT(top), 0, UINT(right), UINT(bottom), 1};
-        ctx->CopySubresourceRegion(edgeSource_.get(), 0, dx, dy, 0, frame, 0, &box);
+        ctx->CopySubresourceRegion(dst, 0, dx, dy, 0, frame, 0, &box);
     };
     if (y < 0)
-        copy(0, 0, l, t, r, t + 1);
+        copy(edgeRows_.get(), 0, 0, l, t, r, t + 1);
     if (y + int(roiH_) > int(source.Height))
-        copy(0, UINT(height - 1), l, b - 1, r, b);
+        copy(edgeRows_.get(), 0, 1, l, b - 1, r, b);
     if (x < 0)
-        copy(0, 0, l, t, l + 1, b);
+        copy(edgeColumns_.get(), 0, 0, l, t, l + 1, b);
     if (x + int(roiW_) > int(source.Width))
-        copy(UINT(width - 1), 0, r - 1, t, r, b);
+        copy(edgeColumns_.get(), 1, 0, r - 1, t, r, b);
 
     const int params[] = {x - l, y - t, width, height};
     ctx->UpdateSubresource(edgeCb_.get(), 0, nullptr, params, 0, 0);
@@ -476,8 +482,8 @@ void GlassRenderer::ExtendBackdropEdges(ID3D11Texture2D* frame, const D3D11_TEXT
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs_.get(), nullptr, 0);
     ctx->PSSetShader(edgePs_.get(), nullptr, 0);
-    ID3D11ShaderResourceView* resource = edgeSourceSrv_.get();
-    ctx->PSSetShaderResources(0, 1, &resource);
+    ID3D11ShaderResourceView* borders[] = {edgeRowsSrv_.get(), edgeColumnsSrv_.get()};
+    ctx->PSSetShaderResources(0, 2, borders);
     auto draw = [&](int left, int top, int right, int bottom) {
         if (right <= left || bottom <= top)
             return;
@@ -490,8 +496,8 @@ void GlassRenderer::ExtendBackdropEdges(ID3D11Texture2D* frame, const D3D11_TEXT
     draw(0, bottom, int(roiW_), int(roiH_));
     draw(0, top, std::clamp(-x, 0, int(roiW_)), bottom);
     draw(std::clamp(int(source.Width) - x, 0, int(roiW_)), top, int(roiW_), bottom);
-    resource = nullptr;
-    ctx->PSSetShaderResources(0, 1, &resource);
+    ID3D11ShaderResourceView* empty[2] = {};
+    ctx->PSSetShaderResources(0, 2, empty);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     ctx->RSSetState(nullptr);
 }

@@ -395,7 +395,10 @@ TEST(PanelFixesTest, ClickThroughAndPeek)
     Surface yielding(inst, L"Atrium Yielding Test", false, 0);
     std::vector<int> order; // 1 = key, 2 = paint
     bool armed = false;
-    yielding.paint = [&](Canvas&) {
+    bool requestFrame = false;
+    yielding.paint = [&](Canvas& c) {
+        if (requestFrame)
+            c.Continue();
         if (armed)
             order.push_back(2);
     };
@@ -414,6 +417,18 @@ TEST(PanelFixesTest, ClickThroughAndPeek)
         DispatchMessageW(&msg);
     }
     armed = true;
+    // A synchronous update can finish before the queued compositor tick.
+    requestFrame = true;
+    yielding.Invalidate();
+    requestFrame = false;
+    yielding.Invalidate();
+    order.clear();
+    SendMessageW(yielding.Hwnd(), WM_SURFACE_FRAME, 0, 0);
+    EXPECT_TRUE(order.empty()) << "a completed animation must not redraw on a stale tick";
+
+    requestFrame = true;
+    yielding.Invalidate();
+    requestFrame = false;
     order.clear();
     PostMessageW(yielding.Hwnd(), WM_SURFACE_FRAME, 0, 0);
     PostMessageW(yielding.Hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);

@@ -1,6 +1,9 @@
 // Verifies BuildWindowPictureFromBgra and Smaller match the legacy Shrink+Finish algorithm byte-for-byte.
 #include "ui/window_snapshot.h"
 
+#include "render/gpu.h"
+#include "render/window_capture.h"
+
 #include <gtest/gtest.h>
 
 #include <windows.h>
@@ -175,6 +178,26 @@ TEST(WindowSnapshotTest, MinimizeSkipsThumbnailAndKeepsTheStageFlightImage)
     EXPECT_TRUE(minimize.picture.shadow.Empty());
     ExpectMatch(minimize.large, stage.large, "minimize flight");
     EXPECT_FLOAT_EQ(minimize.large.corner, 6.f);
+}
+
+TEST(WindowSnapshotTest, MappedCapturePreservesBothPicturesAndReleasesStaging)
+{
+    const auto gpu = atrium::Gpu::ForWarp();
+    constexpr int kW = 157, kH = 89, kStride = kW * 4;
+    const auto pixels = MakePatternBgra(kW, kH, kStride);
+    D3D11_TEXTURE2D_DESC desc{kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
+    D3D11_SUBRESOURCE_DATA data{pixels.data(), kStride, 0};
+    winrt::com_ptr<ID3D11Texture2D> staging;
+    ASSERT_EQ(gpu.device->CreateTexture2D(&desc, &data, staging.put()), S_OK);
+    const WindowSnapshots::Sizes sizes{48, 48, 5.f, 160};
+    const auto ref = WindowSnapshots::BuildPictures(pixels.data(), kW, kH, kStride, sizes, 8.f);
+    for (int i = 0; i < 2; ++i) {
+        atrium::CapturedWindowFrame frame;
+        ASSERT_EQ(frame.Map(gpu.context.get(), staging.get()), S_OK);
+        const auto result = WindowSnapshots::BuildPictures(frame.Data(), frame.Width(), frame.Height(), frame.Stride(), sizes, 8.f);
+        ExpectMatch(result.picture, ref.picture, "mapped thumbnail");
+        ExpectMatch(result.large, ref.large, "mapped flight");
+    }
 }
 
 TEST(WindowSnapshotTest, SameSizeNonTightStride)

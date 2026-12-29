@@ -36,11 +36,13 @@ std::array<D2D1_COLOR_F, 3> ArtworkColors(const IconImage& art);
 // The player's position, without the small steps back and forth its reports make.
 class LyricClock {
 public:
-    void Set(const MediaTimeline& timeline)
+    bool Set(const MediaTimeline& timeline)
     {
+        const bool changed = TimelineChanged(timeline_, timeline);
         if (timeline.playing != timeline_.playing || timeline.rate != timeline_.rate)
             initialized_ = false;
         timeline_ = timeline;
+        return changed;
     }
     void Reset() { initialized_ = false; }
     bool Playing() const { return timeline_.playing; }
@@ -65,6 +67,7 @@ public:
     };
     void SetStyle(const Style& style);
     void SetLyrics(std::shared_ptr<const Lyrics> lyrics);
+    void ReleaseDevice();
     const std::shared_ptr<const Lyrics>& Current() const { return lyrics_; }
     // Draws the lyrics at `posMs`, the line's middle on `mid`, between `left` and `right` (DIP). The result: ms
     // until there is something new to draw, 0 for the next frame, below 0 for not before the player says so.
@@ -154,6 +157,8 @@ private:
     bool PaintEchoes(Canvas& c, float left, float right, float mid, float reach, float dtMs, double posMs, const LyricInk& ink);
 
     Style style_;
+    size_t measuredLine_ = SIZE_MAX;
+    float measuredScale_ = 0, measuredWidth_ = 0;
     float scale_ = 0;
     std::shared_ptr<const Lyrics> lyrics_;
     bool translated_ = false; // the lyrics have a translation

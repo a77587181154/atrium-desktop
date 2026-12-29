@@ -105,6 +105,21 @@ TEST(LyricsTest, OffsetTagShiftsLrcAndKrcTimestamps)
     EXPECT_EQ(krcInvalid[0].startMs, 1000);
 }
 
+TEST(LyricsTest, PausedReportsWakeOnlyOnPositionOrPlaybackChange)
+{
+    LyricClock clock;
+    MediaTimeline timeline{.anchorPosUs = 1000000};
+    EXPECT_TRUE(clock.Set(timeline));
+    timeline.anchorMs = 5000;
+    EXPECT_FALSE(clock.Set(timeline));
+    timeline.anchorPosUs += 500000;
+    EXPECT_TRUE(clock.Set(timeline));
+    EXPECT_DOUBLE_EQ(clock.PositionMs(5000), 1500);
+    timeline.playing = true;
+    EXPECT_TRUE(clock.Set(timeline));
+    EXPECT_DOUBLE_EQ(clock.PositionMs(5400), 1900);
+}
+
 TEST(LyricsTest, LyricClockDoesNotLagAfterIdleWakeOrPauseResume)
 {
     LyricClock clock;

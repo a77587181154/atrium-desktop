@@ -70,14 +70,15 @@ void DesktopLyrics::SetMedia(const MediaSnapshot& media, bool music)
     if (!options_.on)
         return;
     playing_ = music && media.state == MediaPlaybackState::Playing;
-    clock_.Set(media.timeline);
-    if (media.artworkVersion != artVersion_) {
+    const bool changed = clock_.Set(media.timeline);
+    const bool newCover = media.artworkVersion != artVersion_;
+    if (newCover) {
         artVersion_ = media.artworkVersion;
-        colors_ = ArtworkColors(media.artwork ? *media.artwork : IconImage{});
+        colors_ = media.artwork ? ArtworkColors(*media.artwork) : ArtworkColors({});
     }
     if (options_.immersive)
         Update();
-    else
+    else if (changed || newCover)
         surface_.Invalidate();
 }
 
@@ -143,7 +144,7 @@ void DesktopLyrics::Update()
     if (!clear) {
         const bool fading = options_.on && options_.immersive && !wanted && lit_ > 0;
         if (!fading)
-            surface_.Hide();
+            Hide(true);
         return;
     }
     lit_ = 0;
@@ -152,6 +153,15 @@ void DesktopLyrics::Update()
         surface_.Move(at);
     else
         surface_.Show(at, false, POINT{(at.left + at.right) / 2, (at.top + at.bottom) / 2});
+}
+
+void DesktopLyrics::Hide(bool animate)
+{
+    surface_.Hide(animate);
+    // The closing animation uses the last presented frame, not the staging bitmaps.
+    KillTimer(surface_.Hwnd(), kWakeTimer);
+    stage_.ReleaseDevice();
+    light_ = {};
 }
 
 void DesktopLyrics::Paint(Canvas& c)
@@ -224,7 +234,7 @@ bool DesktopLyrics::Message(UINT m, WPARAM w, LPARAM, LRESULT& result)
         } else if (w == kGoneTimer) {
             KillTimer(hwnd, kGoneTimer);
             if (options_.immersive && !band_)
-                surface_.Hide(false);
+                Hide(false);
         } else {
             return false;
         }

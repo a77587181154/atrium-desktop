@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstring>
 #include <memory>
 
 namespace atrium {
@@ -115,6 +114,37 @@ bool ComputeWindowCrop(HWND window, int maxW, int maxH, int& x, int& y, int& w, 
 
 } // namespace
 
+void CapturedWindowFrame::Reset()
+{
+    if (staging_)
+        context_->Unmap(staging_.Get(), 0);
+    staging_.Reset();
+    context_.Reset();
+    mapped_ = {};
+    width_ = height_ = 0;
+}
+
+HRESULT CapturedWindowFrame::Map(ID3D11DeviceContext* context, ID3D11Texture2D* staging)
+{
+    Reset();
+    D3D11_TEXTURE2D_DESC desc{};
+    staging->GetDesc(&desc);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    const HRESULT hr = context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped);
+    if (FAILED(hr))
+        return hr;
+    if (mapped.RowPitch < desc.Width * 4 || mapped.RowPitch > INT_MAX) {
+        context->Unmap(staging, 0);
+        return E_UNEXPECTED;
+    }
+    context_ = context;
+    staging_ = staging;
+    mapped_ = mapped;
+    width_ = static_cast<int>(desc.Width);
+    height_ = static_cast<int>(desc.Height);
+    return S_OK;
+}
+
 WindowFrameCapturer::~WindowFrameCapturer() { ResetDevice(); }
 
 void WindowFrameCapturer::ResetDevice()
@@ -212,32 +242,12 @@ bool WindowFrameCapturer::ReadFrame(wgc::IDirect3D11CaptureFrame* frame, HWND wi
 
     const D3D11_BOX box{UINT(cropX), UINT(cropY), 0, UINT(cropX + cropW), UINT(cropY + cropH), 1};
     d3dContext_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, srcTex.Get(), 0, &box);
-    const size_t bytes = static_cast<size_t>(cropW) * cropH * 4;
-    try {
-        out.bgra.resize(bytes);
-    } catch (const std::bad_alloc&) {
-        return SetHr(E_OUTOFMEMORY, hrOut);
-    }
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (!CheckDeviceHr(d3dContext_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), hrOut))
-        return false;
-    const size_t rowBytes = static_cast<size_t>(cropW) * 4;
-    if (mapped.RowPitch < rowBytes) {
-        d3dContext_->Unmap(staging.Get(), 0);
-        return SetHr(E_UNEXPECTED, hrOut);
-    }
-    out.width = cropW;
-    out.height = cropH;
-    const auto* srcBytes = static_cast<const uint8_t*>(mapped.pData);
-    for (int y = 0; y < cropH; ++y)
-        std::memcpy(out.bgra.data() + static_cast<size_t>(y) * rowBytes, srcBytes + static_cast<size_t>(y) * mapped.RowPitch, rowBytes);
-    d3dContext_->Unmap(staging.Get(), 0);
-    return true;
+    return CheckDeviceHr(out.Map(d3dContext_.Get(), staging.Get()), hrOut);
 }
 
 bool WindowFrameCapturer::Capture(HWND window, HANDLE stopEvent, DWORD timeoutMs, CapturedWindowFrame& out, HRESULT* hrOut)
 {
-    out = {};
+    out.Reset();
     if (hrOut)
         *hrOut = S_OK;
     if (!IsWindow(window) || IsIconic(window) || !IsWindowVisible(window))

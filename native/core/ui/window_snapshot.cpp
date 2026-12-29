@@ -317,14 +317,13 @@ WindowSnapshots::Result Capture(HWND window, WindowSnapshots::Sizes sizes, std::
         return {};
     CapturedWindowFrame wgcFrame;
     HRESULT wgcHr = S_OK;
-    if (capturer.Capture(window, stopEvent, 180, wgcFrame, &wgcHr) && wgcFrame.width > 0 && wgcFrame.height > 0 &&
-        !Blank(wgcFrame.bgra.data(), wgcFrame.width, wgcFrame.height, wgcFrame.width * 4)) {
-        return WindowSnapshots::BuildPictures(wgcFrame.bgra.data(), wgcFrame.width, wgcFrame.height, wgcFrame.width * 4, sizes,
+    if (capturer.Capture(window, stopEvent, 180, wgcFrame, &wgcHr) && !Blank(wgcFrame.Data(), wgcFrame.Width(), wgcFrame.Height(), wgcFrame.Stride())) {
+        return WindowSnapshots::BuildPictures(wgcFrame.Data(), wgcFrame.Width(), wgcFrame.Height(), wgcFrame.Stride(), sizes,
                                               sizes.largeMax > 0 ? CornerRadius(window) : 0.f);
     }
     if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0)
         return {};
-    const wchar_t* reason = !printed ? L"PrintWindow+WGC failed" : (wgcFrame.width > 0 ? L"Blank (PrintWindow+WGC)" : L"Blank+WGC failed");
+    const wchar_t* reason = !printed ? L"PrintWindow+WGC failed" : (wgcFrame.Data() ? L"Blank (PrintWindow+WGC)" : L"Blank+WGC failed");
     LogCaptureFailure(logged, window, reason, ww, wh, FAILED(wgcHr) ? static_cast<DWORD>(wgcHr) : pwErr);
     return {};
 }
