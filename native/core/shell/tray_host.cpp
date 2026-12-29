@@ -546,6 +546,7 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
         QueryOwnerIdentity(hwnd, queriedPid, queriedExe, queriedFamily), didQuery = true;
 
     std::optional<ArtworkJob> pendingArt;
+    bool requestRegistration = false;
     {
         std::lock_guard g(mutex_);
         auto it = FindIconLocked(key, hasGuid, hwnd, nid.uID);
@@ -567,7 +568,8 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
         }
         if (message != NIM_ADD && message != NIM_MODIFY)
             return;
-        if (it == icons_.end()) {
+        const bool firstSeen = it == icons_.end();
+        if (firstSeen) {
             // A change of an icon the host has not seen (added before it started, the app
             // ignored TaskbarCreated) that Explorer took: the host learns it from here.
             // The shell's own icons (volume, network...) stay Explorer's: Atrium has its control centre.
@@ -582,12 +584,19 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
         tray::ApplyHostOwnerAndResetStaleArtwork(icon, hwnd, livePid, didQuery, queriedPid, std::move(queriedExe), std::move(queriedFamily));
         UpdateRecordIconFields(icon, message, nid, hasVersion, std::move(image), nextImage_, kImageBase);
         tray::SyncRememberedHostCallback(rememberedCallbacks_, icon.key, icon.hwnd, icon.pid, icon.callback);
+        // If Explorer received the add, we may first learn of a live icon through
+        // an artwork update. Ask only this owner once for its normal registration.
+        requestRegistration = firstSeen && message == NIM_MODIFY && !icon.callback && !icon.hidden && (nid.uFlags & NIF_ICON) && !(nid.uFlags & NIF_MESSAGE);
         pendingArt = tray::ApplyFallbackCacheOrEnqueue(icon, fallbackCache_, fallbackInFlight_, kMaxArtworkQueue, nextImage_, kImageBase);
-        if (message == NIM_ADD)
-            Log(L"tray host: add '%s' (%s) flags=0x%X cb=0x%X -> %ld", icon.tip.substr(0, icon.tip.find(L'\n')).c_str(),
-                icon.exe.empty() ? L"-" : PathFindFileNameW(icon.exe.c_str()), nid.uFlags, icon.callback, long(result));
+        if (firstSeen || message == NIM_ADD)
+            Log(L"tray host: %s '%s' (%s) flags=0x%X cb=0x%X -> %ld key=%s", tray::TrayMsgName(message), icon.tip.substr(0, icon.tip.find(L'\n')).c_str(),
+                icon.exe.empty() ? L"-" : PathFindFileNameW(icon.exe.c_str()), nid.uFlags, icon.callback, long(result), icon.key.c_str());
         dirty_ = true;
         ArmKeepTimer(window_.load(), true);
+    }
+    if (requestRegistration && taskbarCreated_ && !stopping_ && !yielded_ && hwnd && hwnd != HWND_BROADCAST) {
+        const BOOL posted = PostMessageW(hwnd, taskbarCreated_, 0, 0);
+        Log(L"tray host: missing callback on %s, requested registration from owner=%d", key.c_str(), posted);
     }
     if (pendingArt && !stopping_.load())
         QueueArtwork(std::move(*pendingArt));
@@ -801,8 +810,13 @@ void TrayHost::LogList()
     std::vector<std::wstring> lines;
     {
         std::lock_guard g(mutex_);
+        for (const auto& [key, icon] : icons_)
+            keys.append(key).append(icon.hidden ? L"h;" : L";");
+        if (keys == loggedKeys_)
+            return;
+        loggedKeys_ = std::move(keys);
+        lines.reserve(icons_.size());
         for (const auto& [key, icon] : icons_) {
-            keys += key + (icon.hidden ? L"h;" : L";");
             wchar_t line[400];
             swprintf_s(line, L"tray host:   %s %s v%u cb=0x%X%s%s img=%dx%d '%s'", key.c_str(), icon.exe.empty() ? L"-" : PathFindFileNameW(icon.exe.c_str()),
                        icon.version, icon.callback, icon.hidden ? L" hidden" : L"", icon.showTip ? L" showtip" : L"", icon.image ? icon.image->width : 0,
@@ -810,9 +824,6 @@ void TrayHost::LogList()
             lines.emplace_back(line);
         }
     }
-    if (keys == loggedKeys_)
-        return;
-    loggedKeys_ = keys;
     Log(L"tray host: %zu icons", lines.size());
     for (const auto& line : lines)
         Log(L"%s", line.c_str());
@@ -900,8 +911,11 @@ HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, 
         if (click)
             clickedKey_ = key, clicked_ = tray::CellOrBox(cell, at);
     }
-    if (!callback || !hwnd || !IsWindow(hwnd))
+    if (!callback || !hwnd || !IsWindow(hwnd)) {
+        if (click)
+            Log(L"tray host: %s on %s skipped (%s)", tray::TrayActionName(action), key.c_str(), callback ? L"window gone" : L"missing callback");
         return HostSendStatus::NotSent;
+    }
     // Atrium has the foreground (its panel): the app may take it for its window or menu.
     if (click)
         AllowSetForegroundWindow(pid);

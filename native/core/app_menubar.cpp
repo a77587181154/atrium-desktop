@@ -157,10 +157,11 @@ std::vector<std::shared_ptr<const TrayIcon>> KeptAppTrayIcons(const std::wstring
     std::vector<std::shared_ptr<const TrayIcon>> out;
     if (!g_app.tray || (exe.empty() && family.empty()))
         return out;
-    for (const TrayIcon& icon : g_app.tray->Icons()) {
+    const auto snapshot = g_app.tray->IconSnapshot();
+    for (const TrayIcon& icon : *snapshot) {
         const bool mine = KeptAppExeMatches(icon, exe) || (!family.empty() && icon.packageFamily == family);
         if (mine)
-            out.push_back(std::make_shared<const TrayIcon>(icon));
+            out.emplace_back(snapshot, &icon);
     }
     return out;
 }
@@ -327,7 +328,7 @@ void ConfigureMenuBar(MenuBar& bar)
     bar.trayAttention = [](const TrayIcon& icon) { return g_app.trayPanel && g_app.trayPanel->HasAttention(icon); };
     bar.onTrayClick = [](const TrayIcon& icon, RECT cell, bool right) {
         if (g_app.trayPanel)
-            g_app.trayPanel->ActivateIcon(icon, cell, right);
+            g_app.trayPanel->ActivateIcon(icon, cell, right, true);
     };
     bar.onTrayHover = [](const TrayIcon* icon, RECT cell) {
         if (g_app.tray)

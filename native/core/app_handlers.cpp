@@ -291,7 +291,8 @@ void CollectQqTrayCandidates(std::vector<QqCandidate>& out, const std::map<DWORD
 {
     if (!g_app.tray)
         return;
-    for (const TrayIcon& icon : g_app.tray->Icons()) {
+    const auto snapshot = g_app.tray->IconSnapshot();
+    for (const TrayIcon& icon : *snapshot) {
         if (icon.pid == 0 || MessengerOfProgram(icon.exe) != Messenger::QQ)
             continue;
         QqCandidate& c = UpsertQqCandidate(out, recent, icon.pid);
@@ -504,7 +505,8 @@ void SyncTrayRunningApps()
     if (!g_app.tasks || !g_app.tray)
         return;
     std::vector<TaskTrayApp> apps;
-    for (const TrayIcon& icon : g_app.tray->Icons()) {
+    const auto snapshot = g_app.tray->IconSnapshot();
+    for (const TrayIcon& icon : *snapshot) {
         if (!icon.trustedIdentity || (icon.exe.empty() && icon.packageFamily.empty()) || tray::IsShellExplorerExe(icon.exe))
             continue;
         apps.push_back({icon.exe, icon.packageFamily});
