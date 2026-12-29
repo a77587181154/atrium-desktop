@@ -1,4 +1,5 @@
 #include "render/wifi_glyph.h"
+#include "shell/bluetooth_batteries.h"
 #include "shell/gpu_engines.h"
 #include "shell/network_monitor.h"
 #include "shell/radios.h"
@@ -234,6 +235,30 @@ TEST(NetworkMonitorTest, JoinsNetworksWithTheirOwnProfiles)
     EXPECT_TRUE(WifiProfileXml(home, home.ssid, L"short", true).empty()) << "no profile with a key the network cannot take";
     EXPECT_TRUE(WifiProfileXml(InRange(L"Corp", 6, 4), L"Corp", L"", true).empty());
     EXPECT_NE(WifiProfileXml(InRange(L"Shop", 7, 2), L"Shop", L"long enough", true).find(L"<encryption>TKIP</encryption>"), std::wstring::npos);
+}
+
+TEST(NetworkMonitorTest, BluetoothDeviceNodesIgnoreCaseAndStayDistinctFromServices)
+{
+    EXPECT_EQ(BluetoothNodeOf(L"BTHLE\\Dev_001122334455"), BluetoothNode::Device);
+    EXPECT_EQ(BluetoothNodeOf(L"bthenum\\dEv_001122334455"), BluetoothNode::Device);
+    EXPECT_EQ(BluetoothNodeOf(L"BTHENUM\\{00001124-0000-1000-8000-00805f9b34fb}"), BluetoothNode::Service);
+    EXPECT_EQ(BluetoothNodeOf(L"BthLEDevice\\Dev_001122334455"), BluetoothNode::Service);
+    EXPECT_EQ(BluetoothNodeOf(L"hId\\VID_1234&PID_0001"), BluetoothNode::Hid);
+    EXPECT_EQ(BluetoothNodeOf(L"USB\\Dev_001122334455"), BluetoothNode::Other);
+    EXPECT_EQ(BluetoothNodeOf(L"BTHLE"), BluetoothNode::Other);
+}
+
+TEST(NetworkMonitorTest, BluetoothCategoryPrecedesCompositeHidFallback)
+{
+    EXPECT_EQ(BluetoothKindOfContainer(L"Input.Mouse", true, false), BluetoothKind::Mouse);
+    EXPECT_EQ(BluetoothKindOfContainer(L"INPUT.TOUCHPAD", true, true), BluetoothKind::Mouse);
+    EXPECT_EQ(BluetoothKindOfContainer(L"Input.Keyboard", true, true), BluetoothKind::Keyboard);
+    EXPECT_EQ(BluetoothKindOfContainer(L"input.keyboard", false, true), BluetoothKind::Keyboard);
+    EXPECT_EQ(BluetoothKindOfContainer(L"Multimedia.AUDIO", true, true), BluetoothKind::Headset);
+    EXPECT_EQ(BluetoothKindOfContainer(L"Input.Gaming", true, true), BluetoothKind::Gamepad);
+    EXPECT_EQ(BluetoothKindOfContainer(L"", true, true), BluetoothKind::Mouse);
+    EXPECT_EQ(BluetoothKindOfContainer(L"Vendor.Custom", true, false), BluetoothKind::Keyboard);
+    EXPECT_EQ(BluetoothKindOfContainer(L"", false, false), BluetoothKind::Other);
 }
 
 TEST(NetworkMonitorTest, BluetoothKindsFromClassAndAppearance)

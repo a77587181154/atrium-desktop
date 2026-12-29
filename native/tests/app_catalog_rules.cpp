@@ -155,6 +155,31 @@ TEST(AppCatalogRulesTest, DeduplicateCatalogAppsAndLongPathHelper)
         << "missing 8.3 path falls back to original path";
 }
 
+TEST(AppCatalogRulesTest, DirectExecutableIdMatchesLinkTargetAcrossCatalogSources)
+{
+    const atrium::CatalogApp direct{L"微信", L"C:\\Apps\\Weixin.exe"};
+    const atrium::CatalogApp registered{L"微信", L"Tencent.Weixin", L"Tencent.Weixin", L"c:/apps/WEIXIN.EXE"};
+    const atrium::CatalogApp shortcut{L"微信", L"C:\\Start\\微信.lnk", L"", L"C:\\Apps\\Weixin.exe"};
+    EXPECT_EQ(atrium::CatalogFileLocationCandidate(direct), atrium::CatalogFileLocationCandidate(shortcut));
+
+    std::vector<atrium::CatalogApp> apps{direct, registered, shortcut};
+    atrium::DeduplicateCatalogApps(apps);
+    ASSERT_EQ(apps.size(), 1u);
+    EXPECT_EQ(apps[0].id, registered.id);
+
+    // A later refresh may only see the direct executable before shortcuts are merged.
+    apps = {direct};
+    const std::vector<atrium::CatalogApp> links{shortcut,
+                                                {L"微信", L"C:\\Desktop\\微信.lnk", L"", L"c:/apps/WEIXIN.EXE"},
+                                                {L"微信", L"C:\\Start\\Profile.lnk", L"", direct.id, L"--profile=second"},
+                                                {L"微信", L"C:\\Start\\Portable.lnk", L"", L"D:\\Portable\\Weixin.exe"}};
+    EXPECT_TRUE(atrium::MergeStartMenuShortcuts(apps, links, &atrium::AppCatalog::IsLaunchable));
+    ASSERT_EQ(apps.size(), 3u);
+    EXPECT_EQ(apps[0].id, direct.id);
+    EXPECT_EQ(apps[1].args, L"--profile=second");
+    EXPECT_EQ(apps[2].target, L"D:\\Portable\\Weixin.exe");
+}
+
 TEST(AppCatalogRulesTest, PinIdentityAndEmbeddedIcons)
 {
     // #156: AppCatalog::PinFor preserves aumid alongside desktop exe target/args.

@@ -410,6 +410,23 @@ void NormalizeWeChatRows(std::vector<std::pair<std::wstring, WeChatRow>>& rows, 
     rows = std::move(out);
 }
 
+// A retained cell can lose its mute marker along with the time and preview (#635).
+// Trust only the latest live list for this instance. A recycled id must still name
+// the same chat, and the next live read can remove a mute immediately.
+void ApplyWeChatHeldMutes(std::vector<std::pair<std::wstring, WeChatRow>>& rows, bool held, std::map<std::wstring, std::wstring>& liveMutes)
+{
+    if (!held)
+        liveMutes.clear();
+    for (auto& [key, row] : rows) {
+        if (held) {
+            if (const auto it = liveMutes.find(key); it != liveMutes.end() && it->second == row.chat)
+                row.muted = true;
+        } else if (row.muted) {
+            liveMutes.emplace(key, row.chat);
+        }
+    }
+}
+
 bool HasWeChatUnreadIncrease(const std::vector<std::pair<std::wstring, WeChatRow>>& rows, bool blockOfficial,
                              const std::map<std::wstring, WeChatChatState>& states)
 {
@@ -564,18 +581,17 @@ void ReadRow(IUIAutomationElement* e, std::vector<std::pair<std::wstring, WeChat
                 fallback = val.bstrVal;
             VariantClear(&val);
         }
-        if (fallback.empty()) {
-            BSTR help = nullptr;
-            if (SUCCEEDED(e->get_CachedHelpText(&help)) && help && *help)
-                fallback = help;
-            SysFreeString(help);
-        }
+        std::wstring helpText;
+        BSTR help = nullptr;
+        if (SUCCEEDED(e->get_CachedHelpText(&help)) && help && *help)
+            helpText = help;
+        SysFreeString(help);
         std::wstring itemStatus;
         BSTR status = nullptr;
         if (SUCCEEDED(e->get_CachedItemStatus(&status)) && status && *status)
             itemStatus = status;
         SysFreeString(status);
-        WeChatRow r = ParseWeChatRow(name, fallback, itemStatus);
+        WeChatRow r = ParseWeChatRow(name, fallback, itemStatus, helpText);
         std::wstring key = (id && *id && !IsGenericWeChatAutomationId(id)) ? id : r.chat;
         if (!r.chat.empty())
             rows.emplace_back(std::move(key), std::move(r));
@@ -675,7 +691,7 @@ bool IsOfficialWeChatRow(const std::wstring& chat)
 // A row's name, line by line: the chat; optional tag/pin lines; "[N条] summary" or
 // "[N条]" and the summary on the following line, or only the summary when read; the time;
 // and "消息免打扰" for a muted chat.
-WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& fallbackText, const std::wstring& itemStatus)
+WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& value, const std::wstring& itemStatus, const std::wstring& helpText)
 {
     std::vector<std::wstring> lines;
     size_t from = 0;
@@ -692,7 +708,7 @@ WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& fallbackT
     r.chat = lines[0];
     r.collapsed = IsCollapsedWeChatRow(r.chat);
     r.official = IsOfficialWeChatRow(r.chat);
-    r.muted = r.collapsed || IsMutedText(fallbackText) || ContainsMuteStatus(itemStatus);
+    r.muted = r.collapsed || IsMutedText(value) || IsMutedText(helpText) || ContainsMuteStatus(itemStatus);
     bool sawUnread = false;
     bool summaryAfterUnread = false;
     std::wstring preTag;
@@ -729,7 +745,7 @@ WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& fallbackT
         }
     }
     if (r.summary.empty()) {
-        const std::wstring fb = Trim(fallbackText);
+        const std::wstring fb = Trim(value.empty() ? helpText : value);
         if (!fb.empty() && fb != r.chat && !IsWeChatTime(fb) && !IsMutedText(fb) && !IsPinLine(fb))
             r.summary = fb;
         else if (!preTag.empty())
@@ -847,6 +863,7 @@ struct WeChatSource::WeChatInstance {
     std::wstring exe;
     HWND lastMainHwnd = nullptr;
     std::vector<HeldRow> held;
+    std::map<std::wstring, std::wstring> liveMutes;
     std::map<std::wstring, WeChatChatState> states;
     std::map<std::wstring, int> ackedUnread;
     std::set<std::wstring> collidingRowIds;
@@ -967,6 +984,8 @@ void WeChatSource::PublishInstanceRows(WeChatInstance& inst, const LoopState& lo
 {
     std::vector<std::pair<std::wstring, WeChatRow>> rows = rawRows;
     NormalizeWeChatRows(rows, &inst.collidingRowIds);
+    if (nextState != 4)
+        ApplyWeChatHeldMutes(rows, nextState == 3, inst.liveMutes);
     inst.state = nextState;
     inst.reading = true;
     // In ForegroundShown suppress all alerts; on first ForegroundShown -> None read, sync open-chat
@@ -1000,6 +1019,7 @@ bool WeChatSource::PollInstanceDb(WeChatInstance& inst, const LoopState& loop, W
             inst.states.clear();
             inst.ackedUnread.clear();
             inst.held.clear();
+            inst.liveMutes.clear();
             inst.baseline = false;
             inst.foregroundAckPending = false;
             inst.usingDb = true;
@@ -1086,6 +1106,7 @@ void WeChatSource::PollInstance(IUIAutomation* uia, IUIAutomationCondition* cell
         inst.state = 1;
         inst.reading = inst.baseline = inst.pendingForegroundSync = false;
         if (inst.held.empty()) {
+            inst.liveMutes.clear();
             inst.states.clear();
             inst.ackedUnread.clear();
             inst.foregroundAckPending = false;

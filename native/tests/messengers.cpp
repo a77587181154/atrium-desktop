@@ -197,6 +197,61 @@ TEST(MessengersTest, WeChatRows)
     EXPECT_FALSE(MatchesWeChatCellName(L"", L"Alice")) << "cell match rejects empty cell name";
 }
 
+TEST(MessengersTest, WeChatHeldMutesFollowTheLastLiveList)
+{
+    using Rows = std::vector<std::pair<std::wstring, WeChatRow>>;
+    std::map<std::wstring, std::wstring> mutes;
+    std::map<std::wstring, WeChatChatState> states;
+    std::map<std::wstring, int> acked;
+    Rows live{{L"session_item_Team", ParseWeChatRow(L"Team\n[13条] hi\n10:44\n消息免打扰\n")},
+              {L"session_item", ParseWeChatRow(L"Alice\n[1条]\n10:44", L"hello", L"", L"消息免打扰")},
+              {L"session_item", ParseWeChatRow(L"Bob\nhello\n10:44")}};
+    EXPECT_TRUE(live[1].second.muted);
+    EXPECT_EQ(live[1].second.summary, L"hello");
+    NormalizeWeChatRows(live);
+    ApplyWeChatHeldMutes(live, false, mutes);
+    EXPECT_TRUE(DiffWeChatRows(live, false, false, states).empty());
+
+    Rows sparse{{L"session_item_Team", ParseWeChatRow(L"Team\n")}, {L"session_item", ParseWeChatRow(L"Alice\n已置顶\n")}};
+    NormalizeWeChatRows(sparse);
+    ApplyWeChatHeldMutes(sparse, true, mutes);
+    EXPECT_TRUE(sparse[0].second.muted && sparse[1].second.muted);
+    DiffWeChatRows(sparse, true, false, states);
+
+    Rows held{{L"session_item", ParseWeChatRow(L"Bob\n[1条] normal")},
+              {L"session_item", ParseWeChatRow(L"Alice\n[2条] private")},
+              {L"session_item_Team", ParseWeChatRow(L"Team\n[14条] new")}};
+    NormalizeWeChatRows(held);
+    ApplyWeChatHeldMutes(held, true, mutes);
+    const auto events = DiffWeChatRows(held, true, false, states);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events.front().title, L"Bob");
+    EXPECT_EQ(ComputeWeChatBadgeUnread(held, false, false, acked), 1);
+
+    Rows reopened{{L"Alice", ParseWeChatRow(L"Alice\n[3条] unmuted\n10:45")}};
+    ApplyWeChatHeldMutes(reopened, false, mutes);
+    const auto resumed = DiffWeChatRows(reopened, true, false, states);
+    ASSERT_EQ(resumed.size(), 1u);
+    EXPECT_EQ(resumed.front().title, L"Alice");
+    EXPECT_TRUE(mutes.empty());
+}
+
+TEST(MessengersTest, WeChatHeldMutesRejectRecycledIdsAndOtherInstances)
+{
+    using Rows = std::vector<std::pair<std::wstring, WeChatRow>>;
+    std::map<std::wstring, std::wstring> mutes, other;
+    Rows live{{L"cell", ParseWeChatRow(L"Alice\n消息免打扰")}};
+    ApplyWeChatHeldMutes(live, false, mutes);
+    Rows changed{{L"cell", ParseWeChatRow(L"Bob\n[1条] hi")},
+                 {L"other", ParseWeChatRow(L"Alice\n[1条] hi")},
+                 {L"third", ParseWeChatRow(L"Carol\n[1条] hi\n消息免打扰")}};
+    ApplyWeChatHeldMutes(changed, true, mutes);
+    EXPECT_EQ(SumWeChatUnread(changed, false), 2);
+    Rows sibling{{L"cell", ParseWeChatRow(L"Alice\n[1条] hello")}};
+    ApplyWeChatHeldMutes(sibling, true, other);
+    EXPECT_EQ(SumWeChatUnread(sibling, false), 1);
+}
+
 TEST(MessengersTest, WeChatDiff)
 {
     std::map<std::wstring, WeChatChatState> s{{L"off", {2, L"old"}}, {L"big", {99, L"m1"}}};

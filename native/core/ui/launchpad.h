@@ -122,7 +122,7 @@ private:
     std::vector<std::wstring> PageIconIds(int page) const;
     void UpdatePageTargets(bool prioritize);
     int IconPx(RECT work) const;
-    void PublishGlass(double now);
+    void PublishGlass(float amount);
     D2D1_RECT_F Cell(int slot) const; // a slot of a page, its page at x 0
     D2D1_RECT_F SearchRect() const;
     float OpenAmount(double now) const; // 0 hidden .. 1 open, through the opening and the closing

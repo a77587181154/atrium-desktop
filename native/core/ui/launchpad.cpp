@@ -16,7 +16,7 @@ namespace atrium {
 
 namespace launchpad {
 
-constexpr double kOpenMs = 300, kCloseMs = 200, kCatRevealMs = 200;
+constexpr double kCatRevealMs = 200;
 constexpr double kLoadWaitMs = 4000; // the longest the spinner waits for the icons
 // The window: about two thirds of the work area, within these bounds (DIP), and 24 DIP clear of its edges.
 constexpr float kMinW = 680, kMaxW = 960, kMinH = 480, kMaxH = 656, kMinRadius = design::kRadiusXl, kClear = design::kSpaceXl;
@@ -43,6 +43,10 @@ Launchpad::Launchpad(HINSTANCE instance, AppCatalog& catalog)
 {
     surface_.SetMaterial(MaterialSurface::Launchpad);
     surface_.paint = [this](Canvas& c) { Paint(c); };
+    surface_.onPresented = [this] {
+        if (closing_ && OpenAmount(lastPaint_) <= 0.f)
+            Finish();
+    };
     surface_.message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& r) { return Message(m, w, l, r); };
     surface_.onDismiss = [this] {
         if (!DialogOpen())
@@ -121,11 +125,11 @@ void Launchpad::Open(RECT work, HWND previous)
     loading_ = !pageIconIds_.empty() && !catalog_.IconsReady(pageIconIds_, iconPx_); // current page icons first
     surface_.SetRadius(Radius());
     surface_.SetRegion({}); // Restore the full sheet before it becomes interactive.
+    PublishGlass(0.f);
     surface_.Show(rect, true, POINT{cx, cy}, false);
     if (mouseWatcherToken_ <= 0)
         mouseWatcherToken_ = KeyboardHook::Instance().AddMouseDownWatcher(surface_.Hwnd(), kOutsideClickMsg);
     UpdatePageTargets(false);
-    PublishGlass(openedMs_);
     catalog_.Refresh();
 }
 
@@ -243,6 +247,7 @@ void Launchpad::Close(bool launched)
         FinishExternalPick(false); // closes Launchpad, the list hears nothing was chosen
         return;
     }
+    closedMs_ = ClockMs();
     closing_ = true;
     launched_ = launched;
     if (mouseWatcherToken_ > 0)
@@ -252,24 +257,27 @@ void Launchpad::Close(bool launched)
     CancelDrag();
     if (GetCapture() == surface_.Hwnd())
         ReleaseCapture();
-    closedMs_ = ClockMs();
     lastClosed_ = GetTickCount64();
     searchField_.SetFocused(false);
     editField_.SetFocused(false);
     inlineEdit_ = InlineEdit::None;
     editCatId_.clear();
-    SetTimer(surface_.Hwnd(), kCloseTimer, UINT(kCloseMs) + 20, nullptr);
+    // Normally the paired glass/content present ends the fade. Keep an escape
+    // for device loss, when no further frame can be presented.
+    SetTimer(surface_.Hwnd(), kCloseTimer, UINT(kCloseMs) * 2, nullptr);
     surface_.Invalidate();
 }
 
 void Launchpad::Finish()
 {
     KillTimer(surface_.Hwnd(), kCloseTimer);
-    closing_ = false;
+    if (!closing_)
+        return;
     // The topmost HWND survives closing and display changes. Drop its hit area
     // once the fade ends, even when the sheet covered the entire monitor.
-    surface_.SetRegionNone();
     surface_.Hide(false); // the sheet has already faded
+    surface_.SetRegionNone();
+    closing_ = false;
     catalog_.SetVisibleIcons(VisibleIconsOwner::Launchpad, {});
     askedIcons_.clear();
     if (!launched_ && previous_ && IsWindow(previous_)) {
@@ -473,12 +481,7 @@ int Launchpad::Pages() const
     return std::max(1, PageCount(n, grid_.perPage));
 }
 
-float Launchpad::OpenAmount(double now) const
-{
-    if (closing_)
-        return 1 - motion::EaseOut(float((now - closedMs_) / kCloseMs));
-    return motion::EaseOut(float((now - openedMs_) / kOpenMs));
-}
+float Launchpad::OpenAmount(double now) const { return SheetOpacity(now, openedMs_, closing_, closedMs_); }
 
 D2D1_RECT_F Launchpad::Cell(int slot) const
 {
@@ -492,9 +495,8 @@ D2D1_RECT_F Launchpad::SearchRect() const { return D2D1::RectF(w_ / 2 - kSearchW
 float Launchpad::Radius() const { return full_ ? 0.f : std::max(radius_, kMinRadius); }
 
 // The window's glass, fading with the opening and the closing.
-void Launchpad::PublishGlass(double now)
+void Launchpad::PublishGlass(float a)
 {
-    const float a = OpenAmount(now);
     ShapeDip sheet{D2D1::RectF(0, 0, w_, h_), Radius()};
     sheet.fade = 1 - a;
     surface_.SetShapes({sheet}, a > 0 && a < 1);
@@ -521,9 +523,11 @@ void Launchpad::Paint(Canvas& c)
         }
     }
     const float a = OpenAmount(c.now);
-    PublishGlass(c.now);
-    if (a > 0 && a < 1)
+    PublishGlass(a);
+    if (closing_ ? a > 0 : a < 1)
         c.Continue();
+    if (closing_ && a <= 0)
+        return; // the cleared buffer is the last frame
     const D2D1_RECT_F all = D2D1::RectF(0, 0, w_, h_);
     if (c.panel)
         c.Fill(all, Radius(), Alpha(t.panel, a));
@@ -562,7 +566,8 @@ void Launchpad::Paint(Canvas& c)
 
 void Launchpad::PaintRevealedSheet(Canvas& c, const Theme& t)
 {
-    const float r = closing_ || revealedMs_ <= openedMs_ ? 1.f : motion::EaseOut(float((c.now - revealedMs_) / kOpenMs));
+    const double revealTime = closing_ ? closedMs_ : c.now;
+    const float r = revealedMs_ <= openedMs_ ? 1.f : motion::EaseOut(float((revealTime - revealedMs_) / kOpenMs));
     if (r < 1)
         c.Continue();
     c.BeginGroup(r, 1 + 0.08f * (1 - r), w_ / 2, h_ / 2);
@@ -572,7 +577,7 @@ void Launchpad::PaintRevealedSheet(Canvas& c, const Theme& t)
         PaintFolderHeader(c, t, r);
     else if (Query().empty() && openFolder_.empty() && !Picking())
         PaintCategoryBar(c, t, r);
-    const float e = closing_ || gridRevealMs_ <= 0 ? 1.f : motion::EaseOut(float((c.now - gridRevealMs_) / kCatRevealMs));
+    const float e = gridRevealMs_ <= 0 ? 1.f : motion::EaseOut(float((revealTime - gridRevealMs_) / kCatRevealMs));
     if (e < 1)
         c.Continue();
     c.BeginGroup(e, 1 + 0.04f * (1 - e), w_ / 2, (grid_.gridTop + h_ - kDotsFromBottom) * 0.5f);

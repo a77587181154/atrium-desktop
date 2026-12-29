@@ -53,11 +53,14 @@ struct LinkStrings {
     std::wstring name, relative, workDir, args;
 };
 struct DestEntry {
-    std::wstring path, real;
+    std::wstring path;
     int pin = 0;
     long long last = 0;
 };
 bool ParseLinkStrings(const BYTE* data, size_t size, LinkStrings& out);
 std::vector<DestEntry> ParseDestList(const std::vector<BYTE>& raw);
+
+// Resolve pinned and recent destinations on the shell worker, before applying custom categories.
+JumpListData BuildAutomaticJumpList(const std::vector<DestEntry>& entries, const std::wstring& exePath);
 
 } // namespace atrium

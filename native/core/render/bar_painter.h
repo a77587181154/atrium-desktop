@@ -215,6 +215,14 @@ private:
     std::map<std::wstring, Motion> motion_;
     std::map<uint64_t, winrt::com_ptr<ID2D1Bitmap1>> bitmaps_;
     std::vector<uint64_t> usedBitmaps_; // scratch storage for one DrawContent
+    struct Badge {
+        D2D1_MATRIX_3X2_F transform;
+        D2D1_RECT_F icon, bounds;
+        D2D1_COLOR_F color;
+        int count;
+        float opacity;
+    };
+    std::vector<Badge> badges_; // drawn over the icons, including while they slide past each other
     std::map<std::tuple<int, int, std::wstring>, winrt::com_ptr<IDWriteTextFormat>> formats_;
     RoundStrokeCache roundStroke_;
     WifiGlyphCache wifiGlyphs_;

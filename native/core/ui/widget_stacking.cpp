@@ -1,5 +1,7 @@
 #include "ui/widget_stacking.h"
 
+#include "shell/task_view.h"
+
 #include <dwmapi.h>
 
 #include <algorithm>
@@ -32,7 +34,7 @@ bool IsWidgetHelperWindow(std::wstring_view cls) { return cls == L"AtriumWidgets
 
 bool IsShellSurface(std::wstring_view cls)
 {
-    static constexpr std::array<std::wstring_view, 13> kShellClasses = {
+    static constexpr std::array<std::wstring_view, 11> kShellClasses = {
         L"Progman",
         L"WorkerW",
         L"Shell_TrayWnd",
@@ -40,14 +42,12 @@ bool IsShellSurface(std::wstring_view cls)
         L"NotifyIconOverflowWindow",
         L"TopLevelWindowForOverflowXamlIsland",
         L"Xaml_WindowedPopupClass",
-        L"XamlExplorerHostIslandWindow",
         L"Windows.UI.Core.CoreWindow",
         L"ApplicationFrameWindow",
         L"ForegroundStaging",
-        L"MultitaskingViewFrame",
         L"Shell_InputSwitchTopLevelWindow",
     };
-    return std::ranges::find(kShellClasses, cls) != kShellClasses.end();
+    return IsTaskViewClass(cls) || std::ranges::find(kShellClasses, cls) != kShellClasses.end();
 }
 
 bool IsTopmostAnchor(const StackWindow& w)

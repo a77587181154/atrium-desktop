@@ -1,6 +1,8 @@
 // Pure layout, paging, keyboard navigation, and tile-mutation logic for the Launchpad overlay.
 #pragma once
 
+#include "motion.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -9,6 +11,19 @@
 #include <vector>
 
 namespace atrium {
+
+namespace launchpad {
+
+constexpr double kOpenMs = 300, kCloseMs = 200;
+
+// Closing can interrupt the entrance animation. Fade from its current opacity.
+inline float SheetOpacity(double now, double opened, bool closing, double closed)
+{
+    const float amount = motion::EaseOut(float(((closing ? closed : now) - opened) / kOpenMs));
+    return closing ? amount * (1 - motion::EaseOut(float((now - closed) / kCloseMs))) : amount;
+}
+
+} // namespace launchpad
 
 struct LaunchpadGrid {
     int cols = 0;

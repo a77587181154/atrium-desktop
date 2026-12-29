@@ -203,7 +203,7 @@ private:
     bool NeedsVisibilityRestore(const Widget& w) const;
     bool OnMouseWheel(Widget& w, WPARAM wp) const;
     bool OnMouseLeave(Widget& w) const;
-    bool OnLButtonDown(Widget& w);
+    bool OnLButtonDown(Widget& w, POINT content);
     bool OnMouseMove(Widget& w);
     bool OnLButtonUpOrCapture(Widget& w, UINT m, LPARAM lp);
     void FinishResize(Widget& w);
@@ -216,7 +216,7 @@ private:
     void OnShelfDropHover(Widget* w, bool hovering);
     void OnShelfDropFiles(Widget* w, const std::vector<std::wstring>& paths);
     void Menu(Widget& w);
-    void Activate(Widget& w);
+    void Activate(Widget& w, POINT content, std::wstring_view pressedPath);
     static bool Seen(const Widget& w);
     void Paint(Widget& w, Canvas& c);
     void StepBars(Widget& w, Canvas& c); // a music widget's bars, a frame on
@@ -250,7 +250,7 @@ private:
     void SampleSystem();
     void OnMedia(LPARAM lp);       // a new snapshot of the session (WM_WIDGET_MEDIA)
     void UpdateSources();          // membership, display layout, clock location or shelf pins changed
-    bool ActivateHit(Widget& w);   // a music widget's control, an organizer's item or filter: true when one was hit
+    bool ActivateHit(Widget& w, float x, float y, std::wstring_view pressedPath);
 
     friend struct DesktopWidgetsTestAccess;
     struct PhotoJob {

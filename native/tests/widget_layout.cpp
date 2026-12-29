@@ -159,6 +159,16 @@ TEST(DesktopShelfTest, SortsTheDesktopByKind)
     EXPECT_EQ(ShelfKindOf(L"Projects.zip", true), ShelfKind::Folder); // a folder whatever its name
 }
 
+TEST(DesktopShelfTest, RefreshBetweenPressAndReleaseDoesNotLaunchAnotherShortcut)
+{
+    EXPECT_TRUE(ShelfClickMatches(L"C:\\App.lnk", L"shelf:c:\\app.lnk"));
+    EXPECT_FALSE(ShelfClickMatches(L"C:\\App.lnk", L"shelf:C:\\New.lnk"));
+    EXPECT_FALSE(ShelfClickMatches(L"C:\\App.lnk", L"shelf-add"));
+    EXPECT_FALSE(ShelfClickMatches(L"C:\\App.lnk", L""));
+    EXPECT_FALSE(ShelfClickMatches(L"", L"shelf:C:\\New.lnk"));
+    EXPECT_TRUE(ShelfClickMatches(L"", L"shelf-add"));
+}
+
 TEST(DesktopShelfTest, ShelfRemoveAndRestoreDesktopAndPinnedItems)
 {
     const std::vector<ShelfItem> shelf{

@@ -1,4 +1,5 @@
 #include "ui/spotlight_layout.h"
+#include "ui/spotlight.h"
 
 #include <gtest/gtest.h>
 
@@ -12,6 +13,25 @@ namespace {
 
 Row HeaderRow(std::wstring text) { return {true, std::move(text), {}, -1, 0}; }
 Row ItemRow(int resultIndex) { return {false, {}, {}, resultIndex, 0}; }
+
+TEST(SpotlightFocusTest, HostedInputAndDetachedKeyboard)
+{
+    const HWND frame = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1001));
+    const HWND edit = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1002));
+    const HWND panel = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1003));
+    GUITHREADINFO gui{sizeof(gui)};
+    gui.hwndActive = frame;
+    gui.hwndFocus = edit;
+    EXPECT_EQ(InputWindow(frame, gui), edit);
+    EXPECT_EQ(InputWindow(panel, gui), panel) << "discard stale input from a different foreground window";
+    gui.hwndFocus = nullptr;
+    EXPECT_EQ(InputWindow(frame, gui), frame);
+
+    EXPECT_FALSE(HasKeyboard(panel, frame, edit));
+    EXPECT_FALSE(HasKeyboard(panel, frame, panel)) << "local queue focus alone must not show a caret";
+    EXPECT_FALSE(HasKeyboard(panel, panel, edit)) << "activation alone is insufficient";
+    EXPECT_TRUE(HasKeyboard(panel, panel, panel));
+}
 
 TEST(SpotlightLayoutTest, RowTopsAndContentHeight)
 {

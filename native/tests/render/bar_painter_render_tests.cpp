@@ -525,6 +525,31 @@ TEST_F(BarPainterRenderTest, SlideThroughLargeEdgeMargin)
     EXPECT_FLOAT_EQ(painter_->Frame().shape.top, 74.f + 45.f);
 }
 
+TEST_F(BarPainterRenderTest, AppBadgeGrowsToTheLeftAndStaysAboveAdjacentIcons)
+{
+    BarScene scene = MakeRichScene(BarEdge::Bottom, 1.f, false);
+    InitSurface(kDefaultWidth, kDefaultHeight);
+    auto& app = scene.items.front();
+    app.image = CreateSyntheticIcon(32, 32, 80, 195, 35);
+    scene.items.back().badge = 0;
+    AdvanceFrames(scene, 1000.0, 50, 16.0);
+    const PixelRect beyond{int(app.plate.right), 12, int(scene.items.back().icon.left), 36};
+    const PixelRect left{int(app.icon.left), 12, int(app.icon.right) - 12, 36};
+    const auto single = DrawSceneToImage(scene, {}, L"", L"", L"one-digit", {}, true);
+    app.badge = 123;
+    const auto many = DrawSceneToImage(scene, {}, L"", L"", L"many-digits", {}, true);
+    EXPECT_EQ(CountBadgeRedPixels(many, beyond), 0);
+    EXPECT_GT(CountBadgeRedPixels(many, left), CountBadgeRedPixels(single, left) + 20);
+
+    // Two items can cross while the Dock reorders them.
+    scene.items.back().plate = app.plate;
+    scene.items.back().icon = app.icon;
+    AdvanceFrames(scene, 2000.0, 60, 16.0);
+    const auto overlap = DrawSceneToImage(scene, {}, L"", L"", L"crossing", {}, true);
+    const PixelRect inside{int(app.icon.left), int(app.icon.top), int(app.icon.right), int(app.icon.top) + 8};
+    EXPECT_GT(CountBadgeRedPixels(overlap, inside), 35);
+}
+
 TEST_F(BarPainterRenderTest, IconsAndScale2xHighDpi)
 {
     const BarScene scene = MakeRichScene(BarEdge::Bottom, 2.0f, true);

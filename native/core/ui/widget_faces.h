@@ -273,6 +273,7 @@ float ReminderScrollMax(const WidgetContent& content, WidgetSize size);
 float ShelfScrollMax(WidgetKind kind, WidgetSize size, const WidgetContent& content, const WidgetWorld& world);
 float ShelfRowHeight(WidgetKind kind, WidgetSize size, bool hideNames); // a wheel notch scrolls one row
 bool ShelfPathEqual(std::wstring_view a, std::wstring_view b);
+bool ShelfClickMatches(std::wstring_view pressedPath, std::wstring_view releasedId);
 std::vector<size_t> ShelfVisibleItems(WidgetKind kind, const WidgetContent& content, const std::vector<ShelfItem>& shelf);
 int ShelfSlotAt(WidgetKind kind, WidgetSize size, const WidgetContent& content, size_t shownCount, D2D1_POINT_2F pt);
 // A dragged icon at the grid's top (-1) or bottom (1) rim: resting there turns the page; 0 elsewhere.

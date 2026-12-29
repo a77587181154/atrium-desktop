@@ -1,6 +1,7 @@
 #include "shell/bluetooth_batteries.h"
 
 #include "log.h"
+#include "win32_path.h"
 
 #include <cfgmgr32.h>
 #include <initguid.h> // the DEVPKEY_ constants defined here
@@ -55,26 +56,43 @@ std::wstring Text(HDEVINFO set, SP_DEVINFO_DATA& d, const DEVPROPKEY& key)
     return s;
 }
 
-BluetoothKind KindOf(const Container& c)
+} // namespace
+
+BluetoothNode BluetoothNodeOf(std::wstring_view instance)
 {
-    const std::wstring& k = c.category;
-    if (k.starts_with(L"Communication.Headset") || k.starts_with(L"Multimedia.Headphone") || k.starts_with(L"Multimedia.Speaker") ||
-        k.find(L"Audio") != std::wstring::npos)
-        return BluetoothKind::Headset;
-    if (k.starts_with(L"Input.Gaming"))
-        return BluetoothKind::Gamepad;
-    if (k.starts_with(L"Input.Pen"))
-        return BluetoothKind::Pen;
-    if (k.starts_with(L"Communication.Phone"))
-        return BluetoothKind::Phone;
-    if (k.starts_with(L"Input.Keyboard") || c.keyboard)
-        return BluetoothKind::Keyboard;
-    if (k.starts_with(L"Input.Mouse") || k.starts_with(L"Input.Touchpad") || c.mouse)
-        return BluetoothKind::Mouse;
-    return BluetoothKind::Other;
+    // Only DEV_ nodes carry the device name and connection state. Windows can spell this Dev_.
+    const auto starts = [instance](std::wstring_view prefix) {
+        const int n = static_cast<int>(prefix.size());
+        return instance.size() >= prefix.size() && CompareStringOrdinal(instance.data(), n, prefix.data(), n, TRUE) == CSTR_EQUAL;
+    };
+    if (starts(L"HID\\"))
+        return BluetoothNode::Hid;
+    if (starts(L"BTHENUM\\DEV_") || starts(L"BTHLE\\DEV_"))
+        return BluetoothNode::Device;
+    if (starts(L"BTHENUM\\") || starts(L"BTHLE\\") || starts(L"BTHLEDEVICE\\"))
+        return BluetoothNode::Service;
+    return BluetoothNode::Other;
 }
 
-} // namespace
+BluetoothKind BluetoothKindOfContainer(const std::wstring& category, bool keyboard, bool mouse)
+{
+    const std::wstring k = FoldCase(category);
+    if (k.starts_with(L"communication.headset") || k.starts_with(L"multimedia.headphone") || k.starts_with(L"multimedia.speaker") ||
+        k.find(L"audio") != std::wstring::npos)
+        return BluetoothKind::Headset;
+    if (k.starts_with(L"input.gaming"))
+        return BluetoothKind::Gamepad;
+    if (k.starts_with(L"input.pen"))
+        return BluetoothKind::Pen;
+    if (k.starts_with(L"communication.phone"))
+        return BluetoothKind::Phone;
+    // Prefer the container category. A mouse with extra buttons can also expose a keyboard collection.
+    if (k.starts_with(L"input.keyboard"))
+        return BluetoothKind::Keyboard;
+    if (k.starts_with(L"input.mouse") || k.starts_with(L"input.touchpad") || mouse)
+        return BluetoothKind::Mouse;
+    return keyboard ? BluetoothKind::Keyboard : BluetoothKind::Other;
+}
 
 std::vector<BluetoothBattery> ReadBluetoothBatteries()
 {
@@ -93,17 +111,16 @@ std::vector<BluetoothBattery> ReadBluetoothBatteries()
         GUID container{};
         if (!Property(set, d, DEVPKEY_Device_ContainerId, container) || !SetupDiGetDeviceInstanceIdW(set, &d, id, MAX_DEVICE_ID_LEN, nullptr))
             continue;
-        const std::wstring instance = id;
-        const bool bluetooth = instance.starts_with(L"BTHENUM\\") || instance.starts_with(L"BTHLE\\") || instance.starts_with(L"BTHLEDEVICE\\");
-        if (!bluetooth && !instance.starts_with(L"HID\\"))
+        const BluetoothNode node = BluetoothNodeOf(id);
+        if (node == BluetoothNode::Other)
             continue;
         Container& c = containers[container];
-        if (bluetooth) {
+        if (node != BluetoothNode::Hid) {
             BYTE level = 0;
             if (Property(set, d, kBatteryLevel, level) && level <= 100)
                 c.percent = std::max(c.percent, int(level));
         }
-        if (instance.starts_with(L"BTHENUM\\DEV_") || instance.starts_with(L"BTHLE\\DEV_")) {
+        if (node == BluetoothNode::Device) {
             c.device = true;
             DEVPROP_BOOLEAN on = DEVPROP_FALSE;
             c.connected |= Property(set, d, kConnected, on) && on == DEVPROP_TRUE;
@@ -116,9 +133,9 @@ std::vector<BluetoothBattery> ReadBluetoothBatteries()
             if (!category.empty())
                 c.category = std::move(category);
         }
-        const std::wstring cls = Text(set, d, DEVPKEY_Device_Class);
-        c.keyboard |= cls == L"Keyboard";
-        c.mouse |= cls == L"Mouse";
+        const std::wstring cls = FoldCase(Text(set, d, DEVPKEY_Device_Class));
+        c.keyboard |= cls == L"keyboard";
+        c.mouse |= cls == L"mouse";
     }
     if (const DWORD enumErr = GetLastError(); enumErr != ERROR_NO_MORE_ITEMS)
         Log(L"bluetooth: SetupDiEnumDeviceInfo failed (%lu)", enumErr);
@@ -126,7 +143,7 @@ std::vector<BluetoothBattery> ReadBluetoothBatteries()
     std::vector<BluetoothBattery> out;
     for (auto& [guid, c] : containers)
         if (c.device && c.connected && c.percent >= 0 && !c.name.empty())
-            out.push_back({c.name, KindOf(c), c.percent});
+            out.push_back({c.name, BluetoothKindOfContainer(c.category, c.keyboard, c.mouse), c.percent});
     std::ranges::sort(out, [](const BluetoothBattery& a, const BluetoothBattery& b) { return a.name < b.name; });
     return out;
 }

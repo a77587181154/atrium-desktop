@@ -8,12 +8,18 @@
 #include <condition_variable>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 namespace atrium {
 
 enum class BluetoothKind { Other, Headset, Gamepad, Keyboard, Mouse, Pen, Phone };
+
+// SetupAPI groups the device, its services and HID collections under one container ID.
+enum class BluetoothNode { Other, Hid, Service, Device };
+BluetoothNode BluetoothNodeOf(std::wstring_view instance);
+BluetoothKind BluetoothKindOfContainer(const std::wstring& category, bool keyboard, bool mouse);
 
 struct BluetoothBattery {
     std::wstring name;

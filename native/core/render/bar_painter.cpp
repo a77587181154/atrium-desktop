@@ -46,6 +46,20 @@ EdgeFrame BarFrameFor(const BarScene& scene)
     return {scene.edge, Vertical(scene.edge) ? D2D1::RectF(0, 0, scene.windowH, scene.windowW) : D2D1::RectF(0, 0, scene.windowW, scene.windowH)};
 }
 
+D2D1_RECT_F BadgeBounds(const EdgeFrame& frame, float scale, const D2D1_RECT_F& plate, const D2D1_RECT_F& icon, const D2D1::Matrix3x2F& transform, bool notify)
+{
+    auto bounds = D2D1::RectF(scale, scale, frame.area.right - scale, frame.area.bottom - scale);
+    if (!notify) {
+        // Keep the single-digit corner fixed as the count grows leftward.
+        const float radius = std::max(design::kControlBadgeHeight * scale, (icon.right - icon.left) * 0.44f) / 2;
+        const auto corner = transform.TransformPoint({std::min(plate.right, icon.right + radius), plate.top});
+        bounds.right = std::min(bounds.right, corner.x);
+        if (Vertical(frame.edge))
+            bounds.top = std::max(bounds.top, corner.y);
+    }
+    return bounds;
+}
+
 D2D1_POINT_2F BarVectorToArea(const EdgeFrame& frame, float du, float dv)
 {
     const auto m = frame.FromAreaMatrix();
@@ -82,26 +96,6 @@ void DrawConnectionSymbol(ID2D1DeviceContext2* d2d, ID2D1SolidColorBrush* brush,
     const int lit = !st.connected ? -1 : WifiSteps(st.signal);
     const float trackRatio = ink.r < 0.5f ? design::kInkTrack.dark / design::kInkText.dark : design::kInkTrack.light / design::kInkText.light;
     DrawWifiFan(d2d, brush, cx, cy, fanRadius, lit, ink, FadeColor(ink, trackRatio), wifiCache);
-}
-
-void DrawAppBadge(ID2D1DeviceContext2* d2d, IDWriteFactory3* dwrite, IDWriteTextFormat* f, ID2D1SolidColorBrush* brush, const BarScene& scene,
-                  const D2D1_RECT_F& iconArea, float size, int count, float appear, bool darkInk)
-{
-    const float s = scene.scale, pad = 1.f * s;
-    const float areaW = Vertical(scene.edge) ? scene.windowH : scene.windowW;
-    const float areaH = Vertical(scene.edge) ? scene.windowW : scene.windowH;
-    const D2D1_RECT_F bounds = D2D1::RectF(pad, pad, areaW - pad, areaH - pad);
-    kit::DrawCountBadge(d2d, dwrite, f, brush, iconArea, size, s, count, kit::PairColor(design::kColorRed, darkInk), appear, bounds);
-}
-
-void DrawNotifyBadge(ID2D1DeviceContext2* d2d, IDWriteFactory3* dwrite, IDWriteTextFormat* f, ID2D1SolidColorBrush* brush, const BarScene& scene,
-                     const D2D1_RECT_F& iconArea, float size, int count, float appear)
-{
-    const float s = scene.scale, pad = 1.f * s;
-    const float areaW = Vertical(scene.edge) ? scene.windowH : scene.windowW;
-    const float areaH = Vertical(scene.edge) ? scene.windowW : scene.windowH;
-    const D2D1_RECT_F bounds = D2D1::RectF(pad, pad, areaW - pad, areaH - pad);
-    kit::DrawCountBadge(d2d, dwrite, f, brush, iconArea, size, s, count, kit::Argb(design::kColorAccent), appear, bounds);
 }
 
 void DrawStatusArc(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1StrokeStyle* round, ID2D1SolidColorBrush* brush, float ox, float oy, float rad,
@@ -747,6 +741,7 @@ void BarPainter::DrawContent(ID2D1DeviceContext2* d2d, const BarScene& scene, In
     d2d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); // premultiplied target: no ClearType
 
     usedBitmaps_.clear();
+    badges_.clear();
     for (const auto& it : scene.extras)
         DrawItem(d2d, scene, it, brush.get(), inkFor(darkText), BarWashColor(darkText));
     for (const auto& [key, m] : motion_)
@@ -758,6 +753,15 @@ void BarPainter::DrawContent(ID2D1DeviceContext2* d2d, const BarScene& scene, In
     for (const auto& it : scene.items)
         if (it.key == scene.dragKey)
             DrawItem(d2d, scene, it, brush.get(), ink, wash); // on top of the others
+    for (const Badge& badge : badges_) {
+        const float size = badge.icon.right - badge.icon.left;
+        const float h = std::max(design::kControlBadgeHeight * s, size * 0.44f);
+        if (IDWriteTextFormat* f = Format(h * design::kTypeCaption / design::kControlBadgeHeight, DWRITE_FONT_WEIGHT_SEMI_BOLD)) {
+            d2d->SetTransform(badge.transform);
+            kit::DrawCountBadge(d2d, dwrite_.get(), f, brush.get(), badge.icon, size, s, badge.count, badge.color, badge.opacity, badge.bounds);
+        }
+    }
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     // Drop bitmaps of icons that are gone or were replaced.
     for (auto it = bitmaps_.begin(); it != bitmaps_.end();)
         it = std::ranges::find(usedBitmaps_, it->first) != usedBitmaps_.end() ? std::next(it) : bitmaps_.erase(it);
@@ -838,7 +842,8 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
     const float up = m.hop * 0.32f * size + (magnifying ? 0.f : 1.5f * s * hover) + 2.0f * s * lift;
     const D2D1_POINT_2F iconAnchor = frame.ToArea(D2D1::Point2F(bx, bottom));
     const D2D1_POINT_2F iconShift = BarVectorToArea(frame, cx - bx, -up);
-    d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, iconAnchor) * D2D1::Matrix3x2F::Translation(iconShift.x, iconShift.y));
+    const auto iconTransform = D2D1::Matrix3x2F::Scale(k, k, iconAnchor) * D2D1::Matrix3x2F::Translation(iconShift.x, iconShift.y);
+    d2d->SetTransform(iconTransform);
     if (it.key == L"#ime") {
         IDWriteTextFormat* f = Format((iconArea.bottom - iconArea.top) * 0.64f, DWRITE_FONT_WEIGHT_NORMAL);
         const float e = motion::EaseOut(imeFade_);
@@ -895,13 +900,10 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
         FillContinuousRect(d2d, iconArea, size * 0.22f, brush);
     }
     if (it.badge > 0) {
-        const float h = std::max(design::kControlBadgeHeight * s, size * 0.44f);
-        if (IDWriteTextFormat* f = Format(h * design::kTypeCaption / design::kControlBadgeHeight, DWRITE_FONT_WEIGHT_SEMI_BOLD)) {
-            if (it.key == L"#notify")
-                DrawNotifyBadge(d2d, dwrite_.get(), f, brush, scene, iconArea, size, it.badge, m.appear);
-            else
-                DrawAppBadge(d2d, dwrite_.get(), f, brush, scene, iconArea, size, it.badge, m.appear, ink.r < 0.5f);
-        }
+        const bool notify = it.key == L"#notify";
+        const auto bounds = BadgeBounds(frame, s, plateArea, iconArea, iconTransform, notify);
+        const auto color = notify ? kit::Argb(design::kColorAccent) : kit::PairColor(design::kColorRed, ink.r < 0.5f);
+        badges_.push_back({iconTransform, iconArea, bounds, color, it.badge, m.appear});
     }
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
 

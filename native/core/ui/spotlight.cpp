@@ -166,19 +166,24 @@ void Spotlight::Open(RECT work, HWND previous)
     const RECT rect{cx - halfW, top, cx + halfW, top + std::lround(maxH_ * s)};
     surface_.SetRadius(std::max(radius_, design::kRadiusXl));
     Publish();
-    field_.SetFocused(true);
     // Activate once, after attaching to the foreground input queue. Activating in
     // Show first can deliver WA_INACTIVE during the attach and close the search.
     surface_.Show(rect, false, POINT{cx, top + std::lround(spotlight::kFieldH * s / 2)});
-    if (const HWND fg = GetForegroundWindow(); fg != surface_.Hwnd()) {
-        ForegroundAttach attach(fg);
-        SetForegroundWindow(surface_.Hwnd());
-        SetFocus(surface_.Hwnd());
+    const HWND panel = surface_.Hwnd();
+    if (const HWND fg = GetForegroundWindow(); fg != panel) {
+        GUITHREADINFO gui{sizeof(gui)};
+        ForegroundAttach attach(GetGUIThreadInfo(0, &gui) ? spotlight::InputWindow(fg, gui) : fg);
+        SetForegroundWindow(panel);
     }
+    // SetFocus on our own queue, once detached, and only if activation succeeded.
+    if (closing_)
+        return;
+    if (GetForegroundWindow() == panel && GetFocus() != panel)
+        SetFocus(panel);
+    SyncKeyboardFocus();
     if (mouseWatcherToken_ <= 0)
         mouseWatcherToken_ = KeyboardHook::Instance().AddMouseDownWatcher(surface_.Hwnd(), kOutsideClickMsg);
     lastPaint_ = ClockMs();
-    field_.PlaceIme();
     catalog_.Refresh();
     if (!fileSearch_) {
         fileSearch_ = std::make_unique<filesearch::FileSearch>(surface_.Hwnd(), kFilesMsg);

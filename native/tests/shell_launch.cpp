@@ -1,3 +1,4 @@
+#include "shell/jump_list.h"
 #include "shell/shell_launch.h"
 
 #include <gtest/gtest.h>
@@ -8,6 +9,32 @@
 using namespace atrium;
 
 namespace {
+
+TEST(JumpListTest, KeepsLatePinsAndFillsFiveValidRecentSlots)
+{
+    wchar_t file[MAX_PATH]{};
+    const DWORD count = GetModuleFileNameW(nullptr, file, MAX_PATH);
+    ASSERT_GT(count, 0u);
+    ASSERT_LT(count, DWORD(MAX_PATH));
+    const std::wstring program = file;
+    const auto folder = program.substr(0, program.find_last_of(L'\\'));
+    std::vector<DestEntry> entries{{program + L".missing", -1}, {program, -1}, {folder, -1}};
+    for (int i = 0; i < 6; ++i)
+        entries.push_back({L"\\\\offline\\share\\" + std::to_wstring(i), -1});
+    entries.push_back({folder, 2});
+    entries.push_back({program, 1});
+    const auto list = BuildAutomaticJumpList(entries, program);
+    ASSERT_EQ(list.recent.size(), 5u);
+    EXPECT_EQ(list.recent.front().args, L"\"" + program + L"\"");
+    EXPECT_EQ(list.recent.front().program, program);
+    EXPECT_TRUE(list.recent[1].folder);
+    EXPECT_TRUE(list.recent[1].program.empty());
+    EXPECT_EQ(list.recent.back().target, L"\\\\offline\\share\\2");
+    ASSERT_EQ(list.pinned.size(), 2u);
+    EXPECT_EQ(list.pinned[0].target, program);
+    EXPECT_TRUE(list.pinned[0].program.empty());
+    EXPECT_EQ(list.pinned[1].target, folder);
+}
 
 LaunchRoute ExpectedRoute(PrivilegeMode mode, LaunchPrivilege privilege, const std::wstring& verb, bool selfElevated)
 {

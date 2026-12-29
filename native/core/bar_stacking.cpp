@@ -330,13 +330,40 @@ bool Bar::ScanMonitorCover(bool checkAppCover, bool checkBarOverlap, bool checkM
     return false;
 }
 
+void Bar::UpdateTaskView()
+{
+    const bool wasActive = taskView_.Active();
+    const bool pending = taskView_.handoffUntil != 0;
+    const ULONGLONG now = GetTickCount64();
+    const HWND fg = visible_ ? GetForegroundWindow() : nullptr;
+    wchar_t cls[64]{};
+    if (fg && GetClassNameW(fg, cls, ARRAYSIZE(cls)) && IsTaskViewClass(cls)) {
+        DWORD shell = 0, pid = 0;
+        RECT bounds{};
+        const HWND desktop = GetShellWindow();
+        const bool host = desktop && GetWindowThreadProcessId(desktop, &shell) && GetWindowThreadProcessId(fg, &pid) && pid == shell && IsWindowVisible(fg) &&
+                          !IsIconic(fg) && !IsCloakedWindow(fg) && GetWindowRect(fg, &bounds);
+        taskView_.Update(cls, host, (GetWindowLongPtrW(fg, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0, bounds, monitor_, now);
+    } else {
+        taskView_ = {};
+    }
+    // The regular guard can be a full second away when the empty host keeps focus.
+    if (taskView_.handoffUntil)
+        SetTimer(input_, kTaskViewTimer, UINT(taskView_.handoffUntil - now), nullptr);
+    else if (pending)
+        KillTimer(input_, kTaskViewTimer);
+    if (wasActive != taskView_.Active())
+        Log(L"bar: monitor %p Task View %s", hmonitor_, taskView_.Active() ? L"entered" : L"left");
+}
+
 void Bar::UpdateCover()
 {
     const bool thisMonitorGame = GameInFront(hmonitor_);
     const bool anyGame =
         thisMonitorGame || std::ranges::any_of(displays_, [this](const DisplayInfo& d) { return d.monitor != hmonitor_ && GameInFront(d.monitor); });
+    UpdateTaskView();
     SetDesktopBackdropPaused(anyGame);
-    if (!visible_) {
+    if (!visible_ || taskView_.Active()) {
         covered_ = revealed_ = revealedOverGame_ = false;
         edgeDwell_.Reset();
         leftAt_ = 0;

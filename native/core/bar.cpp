@@ -283,7 +283,7 @@ void Bar::DetachInput()
     UninstallStackingHooks();
     if (input_) {
         for (UINT_PTR id : {kTooltipTimer, kFileHoverTimer, kGuardTimer, kSlideTimer, kPointerTimer, kDisplayTimer, kCoverTimer, kNearTimer, kRenderWatchTimer,
-                            kAppBarRemoveTimer, kTouchHoldTimer})
+                            kAppBarRemoveTimer, kTouchHoldTimer, kTaskViewTimer})
             KillTimer(input_, id);
         if (GetCapture() == input_)
             ReleaseCapture();
@@ -305,6 +305,7 @@ void Bar::OnTaskbarCreated()
 
 void Bar::SetDesktopBackdropPaused(bool paused)
 {
+    paused = paused || taskView_.Active();
     if (desktopBackdropPaused_.exchange(paused, std::memory_order_acq_rel) != paused)
         WakeRender();
 }
@@ -497,7 +498,7 @@ void Bar::WatchDisplays()
     Relayout();
     UpdateCover();
     // A summoned Dock stays visible long enough for the pointer to reach it.
-    if (!BlocksEdgeReveal(hmonitor_)) {
+    if (!taskView_.Active() && !BlocksEdgeReveal(hmonitor_)) {
         revealed_ = true, revealedOverGame_ = false, leftAt_ = now, follow_.graceUntil = now + 1200;
         Raise();
     }
@@ -691,7 +692,14 @@ void Bar::OnWindowVisibility(HWND window, bool shown)
 {
     if (g_bars.empty())
         return;
-    if (shown ? g_flyouts.Show(window, GetForegroundWindow()) : g_flyouts.Hide(window))
+    const HWND foreground = shown ? GetForegroundWindow() : nullptr;
+    // Foreground can arrive before the XAML host is visible.
+    if (window && window == foreground) {
+        wchar_t cls[64]{};
+        if (GetClassNameW(window, cls, ARRAYSIZE(cls)) && IsTaskViewClass(cls))
+            ForVisibleBars([window](Bar& bar) { bar.QueueWindowMove(window); });
+    }
+    if (shown ? g_flyouts.Show(window, foreground) : g_flyouts.Hide(window))
         ForVisibleBars([](Bar& bar) { bar.UpdateAutoHide(); });
 }
 
@@ -774,7 +782,7 @@ void Bar::Reveal()
 
 bool Bar::RevealOverGame()
 {
-    if (!visible_ || !tucked_)
+    if (!visible_ || !tucked_ || taskView_.Active())
         return false;
     const ULONGLONG now = GetTickCount64();
     revealed_ = true;
@@ -787,19 +795,20 @@ bool Bar::RevealOverGame()
 
 void Bar::UpdateAutoHide()
 {
-    const bool menuOverBar = visible_ && g_flyouts.Overlaps(BarRect());
-    const bool tuck = visible_ && (menuOverBar || (covered_ && !revealed_));
-    if (tuck == tucked_)
+    const bool shellOverBar = visible_ && (taskView_.Active() || g_flyouts.Overlaps(BarRect()));
+    const bool tuck = visible_ && (shellOverBar || (covered_ && !revealed_));
+    if (tuck != tucked_) {
+        tucked_ = scene_.tucked = tuck;
+        onTuckChanged();
+        onDropLayoutChanged();
+    } else if (!shellOverBar || slidOut_) {
         return;
-    tucked_ = scene_.tucked = tuck;
-    onTuckChanged();
-    onDropLayoutChanged();
+    } // The shell can also interrupt an in-progress slide out.
     if (tuck) {
         HideTooltip();
         SetRegion(false);
-        if (menuOverBar && appliedVisible_) {
-            // The menu is already interactive. Don't let the input window eat a
-            // click during the slide-out animation.
+        if (shellOverBar && appliedVisible_) {
+            // Don't let the input window eat a click meant for the shell.
             KillTimer(input_, kSlideTimer);
             slidOut_ = true;
             Relayout();

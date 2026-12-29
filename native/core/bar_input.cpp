@@ -166,6 +166,7 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
     switch (w) {
     case kAudioFeedbackTimer: HideTooltip(); return true;
     case kDisplayTimer: WatchDisplays(); return true;
+    case kTaskViewTimer: UpdateCover(); return true;
     case kRenderWatchTimer: WatchRender(); return true;
     case kCoverTimer:
         KillTimer(h, kCoverTimer);
