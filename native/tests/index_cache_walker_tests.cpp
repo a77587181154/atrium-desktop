@@ -189,6 +189,38 @@ TEST(IndexCacheTest, BulkRoundTripPreservesMultiLinkMftSizesLargeFilesAndMixedCa
     EXPECT_EQ(hit2.items[0].path, L"D:\\BetaDir\\设计报告_V2.pdf");
 }
 
+TEST(IndexCacheTest, FirstLiveUpdatesKeepLargeRestoredArraysCompact)
+{
+    const TempDirGuard tmp(L"cache_growth");
+    const auto path = (tmp.dir / L"volume.idx").wstring();
+    constexpr uint32_t kSerial = 1234;
+    constexpr uint64_t kRoot = 5;
+    constexpr size_t kCount = 65536;
+    constexpr uint64_t kTime = 133800001800000000ULL;
+    VolumeStore src(L"D:", kRoot, kSerial);
+    src.Reserve(kCount, false, true);
+    src.BeginBulkBuild(kCount);
+    for (size_t i = 0; i < kCount; ++i)
+        src.AppendMftLink(100 + i, kRoot, L"cached_document_" + std::to_wstring(i), 0, i, kTime);
+    src.FinishBulkBuild();
+    ASSERT_TRUE(SaveVolumeCache(src, path));
+
+    VolumeStore loaded;
+    ASSERT_TRUE(LoadVolumeCache(path, kSerial, loaded));
+    const size_t initial = loaded.MemoryBytes();
+    ASSERT_TRUE(loaded.Rename(100, kRoot, L"报告_V2.pdf", 0));
+    loaded.Upsert(100 + kCount, kRoot, L"new.txt", 0);
+    EXPECT_EQ(loaded.Size(), kCount + 1);
+    EXPECT_EQ(loaded.BuildPath(100), L"D:\\报告_V2.pdf");
+    EXPECT_EQ(loaded.BuildPath(100 + kCount), L"D:\\new.txt");
+    FileMetadata meta{};
+    ASSERT_TRUE(loaded.GetMetadata(99 + kCount, meta));
+    EXPECT_EQ(meta.size, kCount - 1);
+    EXPECT_EQ(meta.lastWrite, MinutesToFileTime(FileTimeToMinutes(kTime)));
+    // A single journal update should not add half a volume of unused storage.
+    EXPECT_LE(loaded.MemoryBytes(), initial + initial / 4);
+}
+
 TEST(UsnJournalTest, AppliesCreateRenameMoveModifyAndDeleteSequence)
 {
     constexpr uint64_t kRoot = 5;

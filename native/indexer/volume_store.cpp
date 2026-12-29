@@ -499,6 +499,22 @@ void VolumeStore::UpdateRecordInPlace(uint32_t idx, uint64_t frn, uint64_t paren
 void VolumeStore::AppendNewRecord(uint64_t frn, uint64_t parentFrn, std::wstring_view name, uint8_t baseFlags, uint64_t size, uint64_t lastWrite)
 {
     EnsureBucketCapacity(records_.size() + 1);
+    // A restored or compacted volume has no slack. Grow large live arrays by 20%
+    // on demand instead of letting the first USN create commit 50% extra on MSVC.
+    if (!bulkBuilding_ && records_.size() >= 65536 && records_.size() == records_.capacity()) {
+        const size_t capacity = records_.size() + records_.size() / 5;
+        records_.reserve(capacity);
+        frns_.reserve(capacity);
+        mtimeMinutes_.reserve(capacity);
+        if (!size32_.empty())
+            size32_.reserve(capacity);
+        if (!denseMetadata_.empty())
+            denseMetadata_.reserve(capacity);
+        if (childIndexBuilt_) {
+            prevSibling_.reserve(capacity);
+            nextSibling_.reserve(capacity);
+        }
+    }
     const EncodedName enc = EncodeAndAppendName(name, baseFlags);
     const bool hasMeta = (enc.finalFlags & kFlagHasMetadata) != 0;
 
