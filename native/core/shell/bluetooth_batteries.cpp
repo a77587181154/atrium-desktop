@@ -62,8 +62,8 @@ BluetoothNode BluetoothNodeOf(std::wstring_view instance)
 {
     // Only DEV_ nodes carry the device name and connection state. Windows can spell this Dev_.
     const auto starts = [instance](std::wstring_view prefix) {
-        const int n = static_cast<int>(prefix.size());
-        return instance.size() >= prefix.size() && CompareStringOrdinal(instance.data(), n, prefix.data(), n, TRUE) == CSTR_EQUAL;
+        const auto head = instance.substr(0, prefix.size());
+        return head.size() == prefix.size() && CompareStringOrdinal(head.data(), int(head.size()), prefix.data(), int(prefix.size()), TRUE) == CSTR_EQUAL;
     };
     if (starts(L"HID\\"))
         return BluetoothNode::Hid;

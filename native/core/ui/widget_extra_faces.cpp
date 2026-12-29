@@ -388,8 +388,8 @@ bool ShelfPathEqual(std::wstring_view a, std::wstring_view b)
 
 bool ShelfClickMatches(std::wstring_view pressedPath, std::wstring_view releasedId)
 {
-    constexpr std::wstring_view prefix = L"shelf:";
-    return releasedId.starts_with(prefix) ? ShelfPathEqual(pressedPath, releasedId.substr(prefix.size())) : pressedPath.empty();
+    constexpr std::wstring_view kPrefix = L"shelf:";
+    return releasedId.starts_with(kPrefix) ? ShelfPathEqual(pressedPath, releasedId.substr(kPrefix.size())) : pressedPath.empty();
 }
 
 std::vector<size_t> ShelfVisibleItems(WidgetKind kind, const WidgetContent& content, const std::vector<ShelfItem>& shelf)

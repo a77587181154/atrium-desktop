@@ -13,14 +13,14 @@ namespace {
 
 TEST(LaunchpadModelTest, ClosingDuringRevealDoesNotFlashTheFullSheet)
 {
-    constexpr double opened = 1000, closed = opened + 50;
-    const float partial = launchpad::SheetOpacity(closed, opened, false, 0);
+    constexpr double kOpened = 1000, kClosed = kOpened + 50;
+    const float partial = launchpad::SheetOpacity(kClosed, kOpened, false, 0);
     ASSERT_GT(partial, 0.f);
     ASSERT_LT(partial, 1.f);
-    EXPECT_FLOAT_EQ(launchpad::SheetOpacity(closed, opened, true, closed), partial);
-    EXPECT_LT(launchpad::SheetOpacity(closed + 16, opened, true, closed), partial);
-    EXPECT_FLOAT_EQ(launchpad::SheetOpacity(closed + launchpad::kCloseMs, opened, true, closed), 0.f);
-    EXPECT_FLOAT_EQ(launchpad::SheetOpacity(2000, opened, true, 2000), 1.f);
+    EXPECT_FLOAT_EQ(launchpad::SheetOpacity(kClosed, kOpened, true, kClosed), partial);
+    EXPECT_LT(launchpad::SheetOpacity(kClosed + 16, kOpened, true, kClosed), partial);
+    EXPECT_FLOAT_EQ(launchpad::SheetOpacity(kClosed + launchpad::kCloseMs, kOpened, true, kClosed), 0.f);
+    EXPECT_FLOAT_EQ(launchpad::SheetOpacity(2000, kOpened, true, 2000), 1.f);
 }
 
 TEST(LaunchpadModelTest, GridLayout)
