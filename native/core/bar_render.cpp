@@ -39,17 +39,6 @@ struct RenderMinuteStats {
     ULONGLONG startMs = GetTickCount64();
 };
 
-void SampleAppInk(const BarScene& s, const Settings& st, RECT w, const Readback& rb, bool& darkApps)
-{
-    const EdgeFrame ef{s.edge, D2D1::RectF(0, 0, float(w.right - w.left), float(w.bottom - w.top))};
-    if (s.items.empty())
-        return;
-    const auto r = ef.ToArea(D2D1::RectF(s.items.front().icon.left, s.bar.top, s.items.back().icon.right, s.bar.bottom));
-    const float p = float(GlassRenderer::kPad);
-    const float lum = GlassLuma(st, rb.RegionLuma(r.left + p, r.top + p, r.right + p, r.bottom + p), MaterialSurface::Taskbar);
-    darkApps = lum > kDarkInkAbove ? true : lum < kLightInkBelow ? false : darkApps;
-}
-
 // Whether the screen on the inner side of `bar` (screen px), as GDI reads it, has any light in it: the
 // capture's picture of the same place coming all black then means the capture is what is black
 // (duplication after a sleep on some drivers, a video in an overlay plane), not the desktop.
@@ -544,11 +533,10 @@ struct BarRender {
             sampleStatus = true;
             if (!rb->luma.empty())
                 backdropBrightest = *std::max_element(rb->luma.begin(), rb->luma.end());
-            SampleAppInk(snap.scene, snap.settings, snap.window, *rb, darkApps);
             dotBackdrop = std::move(*rb);
         }
         if (sampleStatus)
-            darkClock = painter.StatusInk(snap.scene, dotBackdrop, snap.settings, darkClock);
+            BarPainter::SampleInks(snap.scene, dotBackdrop, snap.settings, darkClock, darkApps);
         auto ink = [&](bool autoDark) { return snap.settings.textColor == L"dark" || (snap.settings.textColor == L"auto" && autoDark); };
         const bool dark = ink(darkClock), darkIcons = ink(darkApps);
 

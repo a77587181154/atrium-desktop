@@ -295,13 +295,14 @@ protected:
     std::unique_ptr<BarPainter> painter_;
 };
 
-TEST_F(BarPainterRenderTest, StatusInkWeightsControlsAndKeepsThePreviousChoiceNearTheThreshold)
+TEST_F(BarPainterRenderTest, AppStripAndClockSampleIndependentlyAndKeepTheirOwnDeadBand)
 {
     BarScene scene;
     scene.windowW = 400;
     scene.windowH = 90;
     scene.bar = D2D1::RectF(0, 0, 400, 90);
-    scene.extras = {MakeSlotItem(L"#start", 20, 60, 1), MakeSlotItem(L"#ime", 120, 60, 1)};
+    scene.extras = {MakeSlotItem(L"#taskView", 20, 36, 1), MakeSlotItem(L"#tray", 220, 36, 1)};
+    scene.items = {MakeSlotItem(L"app", 120, 36, 1)};
     scene.clock = D2D1::RectF(310, 20, 390, 66);
     Settings settings;
     settings.transparency = 1;
@@ -310,89 +311,67 @@ TEST_F(BarPainterRenderTest, StatusInkWeightsControlsAndKeepsThePreviousChoiceNe
     grid.gridW = 4;
     grid.gridH = 1;
     grid.cellX = grid.cellY = 100;
-    grid.luma = {0.95f, 0.95f, 0, 0.05f};
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, false));
-    grid.luma = {0.05f, 0.05f, 1, 0.95f};
-    EXPECT_FALSE(painter_->StatusInk(scene, grid, settings, true));
-    // Make the two dark entries narrower. The same bright clock now keeps the vote in the dead band.
-    scene.extras[0].plate.right -= 20;
-    scene.extras[1].plate.right -= 20;
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
+    bool clock = false, apps = true;
+    grid.luma = {0.95f, 0.05f, 0.05f, 0.95f};
+    BarPainter::SampleInks(scene, grid, settings, clock, apps);
+    EXPECT_TRUE(clock && !apps);
+    grid.luma = {0.05f, 0.95f, 0.95f, 0.05f};
+    BarPainter::SampleInks(scene, grid, settings, clock, apps);
+    EXPECT_TRUE(!clock && apps);
+    grid.luma.assign(4, 0.46f);
+    BarPainter::SampleInks(scene, grid, settings, clock, apps);
+    EXPECT_TRUE(!clock && apps);
+    BarPainter::SampleInks(scene, {}, settings, clock, apps);
+    EXPECT_TRUE(!clock && apps);
+
+    // No clock or apps: the left span and the right controls still sample separately.
     scene.clock = {};
-    grid.luma = {0.46f, 0.46f, 0, 0};
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
-    EXPECT_FALSE(painter_->StatusInk(scene, grid, settings, false));
-    EXPECT_TRUE(painter_->StatusInk(scene, {}, settings, true));
+    scene.items.clear();
+    scene.separatorX = 180;
+    grid.luma = {0.05f, 0.05f, 0.95f, 0.05f};
+    BarPainter::SampleInks(scene, grid, settings, clock, apps);
+    EXPECT_TRUE(clock && !apps);
 }
 
-TEST_F(BarPainterRenderTest, BackdropAloneWakesIdleLayerAndManualInkRemovesCorrection)
+TEST_F(BarPainterRenderTest, TaskViewFollowsLeftInkAndTrayFollowsClockWithoutIdlePlates)
 {
     BarScene scene;
-    scene.windowW = 400;
-    scene.windowH = 90;
-    scene.bar = D2D1::RectF(0, 0, 400, 90);
-    scene.extras = {MakeSlotItem(L"#ime", 20, 40, 1)};
-    scene.clock = D2D1::RectF(310, 20, 390, 66);
-    Settings settings;
-    settings.transparency = 1;
-    Readback grid;
-    grid.origin = {0, 0};
-    grid.gridW = 4;
-    grid.gridH = 1;
-    grid.cellX = grid.cellY = 100;
-    grid.luma.assign(4, 0.95f);
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, false));
-    double now = 1000;
-    auto step = [&] { return painter_->Animate(scene, now += 17, 1).body; };
-    auto settle = [&] {
-        for (int i = 0; i < 100; ++i)
-            step();
-        EXPECT_FALSE(step());
-    };
-    settle();
-    grid.luma[0] = 0.05f;
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
-    EXPECT_TRUE(step());
-    settle();
-    settings.textColor = L"light";
-    painter_->StatusInk(scene, grid, settings, true);
-    EXPECT_TRUE(step());
-    settle();
+    scene.windowW = kDefaultWidth;
+    scene.windowH = kDefaultHeight;
+    scene.bar = D2D1::RectF(0, 0, kDefaultWidth, kDefaultHeight);
+    scene.extras = {MakeSlotItem(L"#taskView", 20, 36, 1), MakeSlotItem(L"#tray", 520, 36, 1, Icon::ChevronUp)};
+    const auto settled = AdvanceFrames(scene, 1000, 60, 16);
+    const auto base = DrawSceneToImage(scene, Ink{0, 0}, L"", L"", L"base", settled, true);
+    const auto left = DrawSceneToImage(scene, Ink{0, 1}, L"", L"", L"left", settled, true);
+    const auto right = DrawSceneToImage(scene, Ink{1, 0}, L"", L"", L"right", settled, true);
+    const auto task = ToPixelRect(scene.extras.front().icon), tray = ToPixelRect(scene.extras.back().icon);
+    EXPECT_GT(CountDifferingPixels(base, left, task, true), 20);
+    EXPECT_EQ(CountDifferingPixels(base, left, task, false), 0);
+    EXPECT_GT(CountDifferingPixels(base, right, tray, true), 10);
+    EXPECT_EQ(CountDifferingPixels(base, right, tray, false), 0);
+    EXPECT_EQ(CountNonZeroAlpha(base, FullRect(base)), CountNonZeroAlpha(base, task) + CountNonZeroAlpha(base, tray));
 }
 
-TEST_F(BarPainterRenderTest, BuiltinPicturesSkipContrastBacking)
+TEST_F(BarPainterRenderTest, TaskViewStillRespondsToHoverAndPressAndClearsOnLeave)
 {
     BarScene scene;
-    scene.windowW = 400;
-    scene.windowH = 90;
-    scene.bar = D2D1::RectF(0, 0, 400, 90);
-    scene.extras = {MakeSlotItem(L"#start", 20, 60, 1), MakeSlotItem(L"#ime", 120, 60, 1)};
-    scene.extras[0].builtinPicture = true;
-    scene.clock = D2D1::RectF(310, 20, 390, 66);
-    Settings settings;
-    settings.transparency = 1;
-    Readback grid;
-    grid.origin = {0, 0};
-    grid.gridW = 4;
-    grid.gridH = 1;
-    grid.cellX = grid.cellY = 100;
-    grid.luma = {0.05f, 0.95f, 0, 0.95f};
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, false));
-    double now = 1000;
-    auto step = [&] { return painter_->Animate(scene, now += 17, 1).body; };
-    for (int i = 0; i < 100; ++i)
-        step();
-    EXPECT_FALSE(step());
-    // Only the local luminance of the pack picture changes: if its backing were
-    // computed it would change and wake the body layer.
-    grid.luma[0] = 0.30f;
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
-    EXPECT_FALSE(step());
-    // A normal entry in the same spot still takes the contrast plate.
-    scene.extras[0].builtinPicture = false;
-    grid.luma[0] = 0.05f;
-    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
-    EXPECT_TRUE(step());
+    scene.windowW = kDefaultWidth;
+    scene.windowH = kDefaultHeight;
+    scene.bar = D2D1::RectF(0, 0, kDefaultWidth, kDefaultHeight);
+    scene.extras = {MakeSlotItem(L"#taskView", 72, 36, 1)};
+    auto draw = [&](double start) { return DrawSceneToImage(scene, Ink{}, L"", L"", L"task", AdvanceFrames(scene, start, 60, 16), true); };
+    const auto idle = draw(1000);
+    scene.hoverKey = L"#taskView";
+    const auto hover = draw(2000);
+    scene.pressedKey = scene.hoverKey;
+    const auto pressed = draw(3000);
+    const auto icon = ToPixelRect(scene.extras.front().icon);
+    EXPECT_GT(CountDifferingPixels(idle, hover, icon, false), 20);
+    EXPECT_GT(CountDifferingPixels(hover, pressed, icon, true), 10);
+    scene.hoverKey.clear();
+    scene.pressedKey.clear();
+    const auto restored = draw(4000);
+    EXPECT_EQ(CountDifferingPixels(idle, restored, FullRect(idle), true), 0);
 }
 
 TEST_F(BarPainterRenderTest, AllFourBarEdgesRenderNonEmptyValidPremultiplied)
