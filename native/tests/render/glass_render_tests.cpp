@@ -589,6 +589,53 @@ TEST(GlassRenderTest, CompareShaderDetectsIdenticalAndChangedBackdrop)
     EXPECT_TRUE(changedRb->changed);
 }
 
+TEST(GlassRenderTest, CompareIncludesPartialTilesAndIgnoresAlpha)
+{
+    const Gpu gpu = Gpu::ForWarp();
+    constexpr int kW = 125, kH = 93, kPad = GlassRenderer::kPad;
+    constexpr int kSourceW = kW + 2 * kPad, kSourceH = kH + 2 * kPad;
+    GlassRenderer glass(GlassRenderer::Offscreen{}, gpu, kW, kH, false);
+    const BgraPixel base{40, 120, 200, 255};
+    const auto frame = MakeSolidBgraTexture(gpu, kSourceW, kSourceH, base);
+    glass.UpdateBackdrop(frame.get(), kPad, kPad);
+    ASSERT_TRUE(glass.Present(MakeDefaultParams(), {}));
+
+    auto compareLast = [&](BgraPixel pixel) {
+        const auto next = MakeSolidWithModifiedPixel(gpu, kSourceW, kSourceH, base, kSourceW - 1, kSourceH - 1, pixel);
+        glass.UpdateBackdrop(next.get(), kPad, kPad);
+        return PollGlassReadback(gpu, glass);
+    };
+    const auto alpha = compareLast({40, 120, 200, 0});
+    if (!alpha)
+        FAIL() << "Missing readback for alpha-only change";
+    EXPECT_FALSE(alpha->changed);
+    const auto rgb = compareLast({40, 121, 200, 255});
+    if (!rgb)
+        FAIL() << "Missing readback for last RGB texel";
+    EXPECT_TRUE(rgb->changed);
+}
+
+TEST(GlassRenderTest, FullyFadedGlassClearsOldPixelsAndStillReportsInk)
+{
+    const Gpu gpu = Gpu::ForWarp();
+    GlassRenderer glass(GlassRenderer::Offscreen{}, gpu, kDefaultW, kDefaultH, false);
+    const auto dark = MakeSolidBgraTexture(gpu, kFrameW, kFrameH, {10, 10, 10, 255});
+    const auto light = MakeSolidBgraTexture(gpu, kFrameW, kFrameH, {240, 240, 240, 255});
+    auto params = MakeDefaultParams();
+    params.blurMix = 1.f;
+    params.blurLod = 5.5f;
+    const auto visible = RenderOffscreen(gpu, glass, dark.get(), 64, 64, params);
+    ASSERT_GT(visible.At(kDefaultW / 2, kDefaultH / 2).a, 0);
+    params.fade = 1.f;
+    const auto faded = RenderOffscreen(gpu, glass, light.get(), 64, 64, params);
+    EXPECT_TRUE(std::ranges::all_of(faded.pixels, [](uint8_t v) { return v == 0; }));
+    const auto ink = PollGlassReadback(gpu, glass);
+    if (!ink)
+        FAIL() << "Missing luminance readback for fully faded glass";
+    EXPECT_TRUE(ink->changed);
+    EXPECT_NEAR(ink->RegionLuma(64, 64, 320, 160), 240.f / 255, 0.02f);
+}
+
 TEST(GlassRenderTest, CompareRingBufferCoalescesBurst)
 {
     const Gpu gpu = Gpu::ForWarp();

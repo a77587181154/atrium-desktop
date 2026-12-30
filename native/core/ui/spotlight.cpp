@@ -319,7 +319,7 @@ void Spotlight::QueryChanged(Scope scope, Source source)
     ResultsChanged();
     field_.SetPlaceholder(Tr(scope == Scope::All ? L"Spotlight Search" : kScopeHints[size_t(scope) - 1]), false);
     KillTimer(surface_.Hwnd(), kQueryTimer);
-    if (fileSearch_ && !query.empty())
+    if (fileSearch_ && results_.WantsFiles())
         SetTimer(surface_.Hwnd(), kQueryTimer, kQueryDelayMs, nullptr);
     surface_.Invalidate();
     field_.PlaceIme();
