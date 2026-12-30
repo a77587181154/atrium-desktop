@@ -286,11 +286,14 @@ inline void DeduplicateCatalogApps(std::vector<CatalogApp>& apps)
     std::vector<CatalogApp> out;
     out.reserve(apps.size());
     for (CatalogApp& app : apps) {
-        if (app.target.empty() || !IsCatalogFilesystemPath(app.target)) {
+        // AppsFolder may expose the executable as the parsing id with no link target.
+        // Use the same file as Open file location, including for shortcut merging (#583).
+        const std::wstring file = CatalogFileLocationCandidate(app);
+        if (file.empty()) {
             out.push_back(std::move(app));
             continue;
         }
-        DedupKey key{FoldCatalogText(app.name), NormalizeCatalogPath(app.target), NormalizeCatalogArgs(app.args)};
+        DedupKey key{FoldCatalogText(app.name), NormalizeCatalogPath(file), NormalizeCatalogArgs(app.args)};
         auto [it, inserted] = seen.emplace(std::move(key), out.size());
         if (inserted) {
             out.push_back(std::move(app));
@@ -318,12 +321,10 @@ struct StartMenuShortcutIndex {
             seenAumids.insert(FoldCatalogText(app.aumid));
         else if (!app.id.empty() && !IsCatalogFilesystemPath(app.id))
             seenAumids.insert(FoldCatalogText(app.id));
-        if (!app.target.empty()) {
-            if (IsCatalogFilesystemPath(app.target))
-                seenTargetArgs.emplace(NormalizeCatalogPath(app.target), NormalizeCatalogArgs(app.args));
-            else
-                seenAumids.insert(FoldCatalogText(app.target));
-        }
+        if (const std::wstring file = CatalogFileLocationCandidate(app); !file.empty())
+            seenTargetArgs.emplace(NormalizeCatalogPath(file), NormalizeCatalogArgs(app.args));
+        if (!app.target.empty() && !IsCatalogFilesystemPath(app.target))
+            seenAumids.insert(FoldCatalogText(app.target));
         if (!app.name.empty())
             seenNames.insert(FoldCatalogText(app.name));
     }

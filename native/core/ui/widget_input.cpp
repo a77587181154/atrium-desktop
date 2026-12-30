@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <utility>
 
 namespace atrium {
 
@@ -221,14 +222,14 @@ bool DesktopWidgets::OnMouseLeave(Widget& w) const
     return true;
 }
 
-bool DesktopWidgets::OnLButtonDown(Widget& w)
+bool DesktopWidgets::OnLButtonDown(Widget& w, POINT content)
 {
     EndAnyEdit(&w);
     w.down = true;
     w.dragging = false;
     w.shelfDragPath.clear();
     w.shelfDragging = false;
-    GetCursorPos(&w.downAt);
+    w.downAt = w.surface->ContentToScreen(content);
     w.downRect = w.surface->Rect();
     int grip = GripAt(w, w.downAt);
     w.growLeft = grip < 0;
@@ -497,16 +498,17 @@ bool DesktopWidgets::OnLButtonUpOrCapture(Widget& w, UINT m, LPARAM lp)
         }
         return true;
     }
-    w.shelfDragPath.clear();
+    const std::wstring pressedPath = std::exchange(w.shelfDragPath, {});
     if (resized)
         FinishResize(w);
     else if (dragged)
         FinishDrag(w);
     else if (m == WM_LBUTTONUP && !selected) {
+        const POINT content{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (Editable(w.kind))
-            Click(w, POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+            Click(w, content);
         else
-            Activate(w);
+            Activate(w, content, pressedPath);
     }
     return true;
 }
@@ -536,7 +538,7 @@ bool DesktopWidgets::Message(Widget& w, UINT m, WPARAM wp, LPARAM lp, LRESULT& r
     case WM_MOUSEWHEEL: return OnMouseWheel(w, wp);
     case WM_SETCURSOR: return UpdateCursor(w, lp, r);
     case WM_MOUSELEAVE: return OnMouseLeave(w);
-    case WM_LBUTTONDOWN: return OnLButtonDown(w);
+    case WM_LBUTTONDOWN: return OnLButtonDown(w, POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
     case WM_MOUSEMOVE: return OnMouseMove(w);
     case WM_LBUTTONUP:
     case WM_CAPTURECHANGED: return OnLButtonUpOrCapture(w, m, lp);
@@ -551,18 +553,16 @@ bool DesktopWidgets::Message(Widget& w, UINT m, WPARAM wp, LPARAM lp, LRESULT& r
     }
 }
 
-bool DesktopWidgets::ActivateHit(Widget& w)
+bool DesktopWidgets::ActivateHit(Widget& w, float x, float y, std::wstring_view pressedPath)
 {
-    POINT p;
-    GetCursorPos(&p);
-    const POINT c = w.surface->ScreenToContent(p);
-    const float s = w.surface->Scale(), x = float(c.x) / s, y = float(c.y) / s;
     std::wstring id;
     for (const WidgetHit& h : w.hits)
         if (x >= h.rect.left && x < h.rect.right && y >= h.rect.top && y < h.rect.bottom) {
             id = h.id;
             break;
         }
+    if (!ShelfClickMatches(pressedPath, id))
+        return true; // A refresh replaced the item. Don't open its neighbour or the desktop.
     if (id.empty())
         return false;
     if (id.starts_with(L"music:")) {
@@ -610,14 +610,11 @@ bool DesktopWidgets::ActivateHit(Widget& w)
     return false;
 }
 
-void DesktopWidgets::Activate(Widget& w)
+void DesktopWidgets::Activate(Widget& w, POINT c, std::wstring_view pressedPath)
 {
-    if (ActivateHit(w))
+    const float s = w.surface->Scale();
+    if (ActivateHit(w, float(c.x) / s, float(c.y) / s, pressedPath))
         return;
-    POINT p;
-    GetCursorPos(&p);
-    POINT c = w.surface->ScreenToContent(p);
-    float s = w.surface->Scale();
     w.surface->Ripple(float(c.x) / s, float(c.y) / s);
     std::wstring open;
     LaunchTargetKind kind = LaunchTargetKind::Uri;

@@ -11,6 +11,8 @@ namespace atrium {
 
 // ---- Input ----
 
+void Spotlight::SyncKeyboardFocus() { field_.SetFocused(!closing_ && Visible() && spotlight::HasKeyboard(surface_.Hwnd(), GetForegroundWindow(), GetFocus())); }
+
 bool Spotlight::OnTimer(WPARAM id)
 {
     if (id == kQueryTimer) {
@@ -185,6 +187,8 @@ bool Spotlight::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         if (LOWORD(w) == WA_INACTIVE)
             Close();
         return false;
+    case WM_SETFOCUS: SyncKeyboardFocus(); return false;
+    case WM_KILLFOCUS: field_.SetFocused(false); return false;
     case WM_MOUSEMOVE:
     case WM_MOUSELEAVE:
     case WM_LBUTTONDOWN:

@@ -102,6 +102,71 @@ struct Desktop {
     }
 };
 
+TEST(TrayInteractionTest, IdenticalButtonsShareOnlyThePictureOfOneUnmatchedRecord)
+{
+    TrayIcon record{L"Launcher", L"c:\\app\\launcher.exe"};
+    record.shell = {11, 22, 33};
+    record.fromRecord = true;
+    record.recordId = L"uid:42:200:0";
+    record.image = std::make_shared<IconImage>();
+    record.imageVersion = 18;
+    TrayIcon first{record.tip};
+    first.shell = record.shell;
+    first.runtimeId = {1, 2};
+    auto second = first;
+    second.runtimeId = {1, 3};
+    const auto grid = TrayPanelIcons({first, record, second});
+    ASSERT_EQ(grid.size(), 2u);
+    EXPECT_EQ(grid[0].Target(), first.Target());
+    EXPECT_EQ(grid[1].Target(), second.Target());
+    EXPECT_EQ(grid[0].image, record.image);
+    EXPECT_EQ(grid[1].imageVersion, 18u);
+    auto sibling = record;
+    sibling.recordId = L"uid:42:200:1";
+    EXPECT_EQ(TrayPanelIcons({first, second, record, sibling}).size(), 4u);
+    second.promoted = true;
+    EXPECT_EQ(TrayPanelIcons({first, second, record}).size(), 3u);
+    second.promoted = false;
+    ++second.shell.started;
+    EXPECT_EQ(TrayPanelIcons({first, second, record}).size(), 3u);
+    second.shell = first.shell;
+    auto other = first;
+    other.exe = L"c:\\other\\launcher.exe";
+    EXPECT_EQ(TrayPanelIcons({first, second, record, other}).size(), 4u);
+    const auto before = TrayPanelIcons({record, first, second});
+    ASSERT_EQ(before.size(), 2u);
+    EXPECT_EQ(before[1].image, record.image);
+}
+
+TEST(TrayInteractionTest, PinnedProgramWakeRequiresOneCurrentButtonAndNoAccountOrRegistration)
+{
+    TrayIcon button{L"Editor", L"c:\\apps\\editor.exe"};
+    button.shell = {11, 22, 33};
+    button.runtimeId = {1, 2};
+    button.matchMethod = tray::MethodName(tray::Method::Running);
+    TrayModel model(nullptr, WM_APP);
+    model.SetSnapshotForTest({button});
+    auto snapshot = model.IconSnapshot();
+    const std::shared_ptr<const TrayIcon> pin(snapshot, &snapshot->front());
+    EXPECT_TRUE(CanWakePinnedApp(*pin, *snapshot));
+    auto other = button;
+    other.runtimeId = {1, 3};
+    model.SetSnapshotForTest({button, other});
+    snapshot = model.IconSnapshot();
+    EXPECT_FALSE(CanWakePinnedApp(*pin, *snapshot));
+    model.SetSnapshotForTest({other});
+    EXPECT_FALSE(CanWakePinnedApp(*pin, *model.IconSnapshot()));
+    EXPECT_EQ(pin->Target(), button.Target());
+    other = button;
+    other.recordId = L"uid:42:200:0";
+    EXPECT_FALSE(CanWakePinnedApp(other, {other}));
+    other = button;
+    other.exe = L"c:\\apps\\qq.exe";
+    EXPECT_FALSE(CanWakePinnedApp(other, {other}));
+    button.trustedIdentity = false;
+    EXPECT_FALSE(CanWakePinnedApp(button, {button}));
+}
+
 TEST(TrayInteractionTest, StationaryAndVirtualDesktopClicks)
 {
     Desktop d;

@@ -409,7 +409,7 @@ void FinishGamePauseResume()
 bool RemoteForSession(const Settings& s)
 {
     const bool enabled = s.remoteAuto && !s.remoteVisible && s.trayHost;
-    const bool present = enabled && g_app.tray && std::ranges::any_of(g_app.tray->Icons(), [](const TrayIcon& icon) {
+    const bool present = enabled && g_app.tray && std::ranges::any_of(*g_app.tray->IconSnapshot(), [](const TrayIcon& icon) {
                              return !icon.hostKey.empty() && icon.trustedIdentity && RustDeskSessionTip(icon.exe, icon.tip);
                          });
     const bool previous = g_app.rustDesk.active;
@@ -786,7 +786,7 @@ void ConfigureBar(Bar& bar)
     bar.keepShown = [&bar] { return g_app.activeBar == &bar && (BarPopupOpen() || g_app.notes->CenterVisible() || g_app.menu->Visible()); };
     bar.onStatusWheel = [](int notches) {
         AdjustVolume(2 * notches);
-        UpdateStatus();
+        UpdateVolumeStatus();
     };
     bar.onFileDragHover = [&bar](const std::wstring& key) {
         if (HWND w = OwnWindow(bar, key))

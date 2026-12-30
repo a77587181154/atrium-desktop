@@ -102,12 +102,16 @@ gtest_discover_tests(atrium_unit_tests
 if(NOT ATRIUM_ASAN AND CMAKE_BUILD_TYPE STREQUAL "Release")
     add_executable(atrium_search_benchmark search_benchmark.cpp)
     target_link_libraries(atrium_search_benchmark PRIVATE atrium_core_lib)
+    # Keep the allocation counter out of the application and other timed workloads.
+    add_executable(atrium_hover_benchmark hover_benchmark.cpp)
+    target_link_libraries(atrium_hover_benchmark PRIVATE atrium_core_lib)
 endif()
 
 add_executable(atrium_render_tests
     render/render_test_env.cpp
     render/glass_render_tests.cpp
     render/lyric_render_tests.cpp
+    render/moonrise_render_tests.cpp
     render/genie_render_tests.cpp
     render/bar_painter_render_tests.cpp)
 target_link_libraries(atrium_render_tests PRIVATE atrium_core_lib GTest::gtest_main)

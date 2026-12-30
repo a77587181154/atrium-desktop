@@ -56,9 +56,10 @@ bool IsCollapsedWeChatRow(const std::wstring& chat);
 // WeChat lists its official accounts' messages in rows of their own name (its UI Automation names a row
 // by its chat's shown name only, so a service account listed as a chat of its own is not told apart).
 bool IsOfficialWeChatRow(const std::wstring& chat);
-WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& fallbackText = {}, const std::wstring& itemStatus = {});
+WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& value = {}, const std::wstring& itemStatus = {}, const std::wstring& helpText = {});
 bool IsGenericWeChatAutomationId(std::wstring_view id);
 void NormalizeWeChatRows(std::vector<std::pair<std::wstring, WeChatRow>>& rows, std::set<std::wstring>* persistentCollisions = nullptr);
+void ApplyWeChatHeldMutes(std::vector<std::pair<std::wstring, WeChatRow>>& rows, bool held, std::map<std::wstring, std::wstring>& liveMutes);
 bool MatchesWeChatCellName(const std::wstring& cellName, const std::wstring& chat);
 std::vector<Notice> DiffWeChatRows(const std::vector<std::pair<std::wstring, WeChatRow>>& rows, bool baseline, bool blockOfficial,
                                    std::map<std::wstring, WeChatChatState>& states, bool allowOpenSummary = true);

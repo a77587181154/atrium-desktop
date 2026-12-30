@@ -230,7 +230,7 @@ public sealed partial class MainWindow
         {
             _stageBarGlass?.Source = f.Overlay(0);
             Ready("stage", photoGeneration);
-        }, overlays: true, material: CurrentSettings.ForSurface(MaterialSurface.Taskbar));
+        }, overlays: true, material: CurrentSettings.MaterialFor(MaterialSurface.Taskbar));
     }
 
     // ---- The strip ----

@@ -479,6 +479,7 @@ public:
     }
 
 private:
+    friend struct TrayHostTestAccess;
     void Run();
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l);
     static void CALLBACK ShellEvent(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG, DWORD, DWORD);

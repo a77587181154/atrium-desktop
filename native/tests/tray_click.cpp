@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <objbase.h>
+
 #include <vector>
 
 using namespace atrium::tray;
@@ -126,11 +128,61 @@ TEST(TrayClickTest, OverflowMenuReacquiresOnlyTheOriginalRecord)
     EXPECT_TRUE(ShouldRetryInOverflow(Action::Right, Outcome::Unavailable, initial.reason, &record));
     EXPECT_FALSE(ShouldRetryInOverflow(Action::Right, Outcome::AcceptedUnconfirmed, initial.reason, &record));
     EXPECT_FALSE(ShouldRetryInOverflow(Action::Right, Outcome::Unavailable, Resolution::Program, &record));
+    EXPECT_TRUE(ShouldRetryInOverflow(Action::Left, Outcome::Unavailable, Resolution::Missing, nullptr));
+    EXPECT_FALSE(ShouldRetryInOverflow(Action::Left, Outcome::Unavailable, Resolution::Conflict, nullptr));
+    EXPECT_FALSE(ShouldRetryInOverflow(Action::DoubleContinuation, Outcome::Unavailable, Resolution::ShellChanged, nullptr));
+    EXPECT_FALSE(ShouldRetryInOverflow(Action::DoubleContinuation, Outcome::Observed, Resolution::Missing, nullptr));
 
     auto visible = request;
     visible.runtime = {1, 2};
     EXPECT_EQ(ResolveTarget(request, shell, {sibling, visible}).index, 1u);
     EXPECT_EQ(ResolveTarget(request, shell, {sibling}).reason, Resolution::Missing);
+}
+
+TEST(TrayClickTest, MissingButtonsNeverDispatchOrWaitForAnAppResponse)
+{
+    using atrium::tray_detail::DispatchButton;
+    using atrium::tray_detail::Found;
+    Found record, button;
+    record.recordId = button.recordId = L"uid:42:200:0";
+    int sent = 0, observed = 0;
+    auto invoke = [&](Route) { return ++sent, 0; };
+    auto observe = [&](bool accepted) { return ++observed, accepted; };
+    for (const auto action : {Action::Left, Action::Right, Action::DoubleContinuation}) {
+        EXPECT_EQ(DispatchButton(nullptr, action, invoke, observe).outcome, Outcome::Unavailable);
+        EXPECT_EQ(DispatchButton(&record, action, invoke, observe).outcome, Outcome::Unavailable);
+    }
+    EXPECT_EQ(sent, 0);
+    EXPECT_EQ(observed, 0);
+    winrt::com_ptr<IStream> element;
+    ASSERT_TRUE(SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, element.put())));
+    button.element = element;
+    EXPECT_EQ(DispatchButton(&button, Action::Left, invoke, observe).outcome, Outcome::Observed);
+    button.toolbar = reinterpret_cast<HWND>(1);
+    const auto classic = DispatchButton(&button, Action::DoubleContinuation, invoke, observe);
+    ASSERT_EQ(classic.attempts.size(), 1u);
+    EXPECT_EQ(classic.attempts.front().route, Route::Toolbar);
+    EXPECT_EQ(sent, 2);
+    EXPECT_EQ(observed, 2);
+}
+
+TEST(TrayClickTest, RestoringAPinConsumesOnlyItsOwnContinuation)
+{
+    using atrium::tray_detail::ConsumeRestoredPin;
+    atrium::TrayIcon app{L"Editor", L"c:\\apps\\editor.exe"};
+    app.shell = {42, 100, 200};
+    app.runtimeId = {1, 2};
+    std::optional<TargetKey> restored = app.Target();
+    EXPECT_TRUE(ConsumeRestoredPin(restored, app, Action::DoubleContinuation));
+    EXPECT_FALSE(ConsumeRestoredPin(restored, app, Action::DoubleContinuation));
+    restored = app.Target();
+    EXPECT_FALSE(ConsumeRestoredPin(restored, app, Action::Left));
+    EXPECT_FALSE(ConsumeRestoredPin(restored, app, Action::DoubleContinuation));
+    restored = app.Target();
+    auto other = app;
+    other.runtimeId = {1, 3};
+    EXPECT_FALSE(ConsumeRestoredPin(restored, other, Action::DoubleContinuation));
+    EXPECT_FALSE(ConsumeRestoredPin(restored, app, Action::DoubleContinuation));
 }
 
 TEST(TrayClickTest, TargetResolution)

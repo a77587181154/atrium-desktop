@@ -177,8 +177,8 @@ private:
     winrt::com_ptr<ID3D11PixelShader> edgePs_;
     winrt::com_ptr<ID3D11Buffer> edgeCb_;
     winrt::com_ptr<ID3D11RenderTargetView> roiRtv_;
-    winrt::com_ptr<ID3D11Texture2D> edgeSource_;
-    winrt::com_ptr<ID3D11ShaderResourceView> edgeSourceSrv_;
+    winrt::com_ptr<ID3D11Texture2D> edgeRows_, edgeColumns_;
+    winrt::com_ptr<ID3D11ShaderResourceView> edgeRowsSrv_, edgeColumnsSrv_;
     winrt::com_ptr<ID3D11PixelShader> hdrPs_;
     winrt::com_ptr<ID3D11Buffer> hdrCb_;
     winrt::com_ptr<ID3D11Texture2D> hdrSource_;
@@ -202,7 +202,7 @@ private:
     bool QueueComparison();
     bool ReadSlot(int slot, Readback& out);
 
-    winrt::com_ptr<ID3D11Buffer> cb_, cmpCb_, cmpOut_;
+    winrt::com_ptr<ID3D11Buffer> cb_, cmpOut_;
     winrt::com_ptr<ID3D11UnorderedAccessView> cmpUav_;
     winrt::com_ptr<ID3D11SamplerState> sampler_;
     winrt::com_ptr<ID3D11BlendState> blend_;

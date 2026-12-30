@@ -492,8 +492,11 @@ std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& 
     auto rect = [](const RECT& r) { return tray::Rect{r.left, r.top, r.right, r.bottom}; };
     std::vector<tray::Button> bs;
     bs.reserve(buttons.size());
-    for (const auto& b : buttons)
+    size_t promoted = 0;
+    for (const auto& b : buttons) {
+        promoted += b.promoted;
         bs.push_back({b.tip, b.promoted, rect(b.bounds)});
+    }
     std::vector<tray::Record> rs;
     ShellProbe probe;
     std::set<std::pair<HWND, UINT>> claimed;
@@ -522,17 +525,20 @@ std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& 
     records.insert(records.end(), std::make_move_iterator(extraRecords.begin()), std::make_move_iterator(extraRecords.end()));
     rs.insert(rs.end(), std::make_move_iterator(extraRs.begin()), std::make_move_iterator(extraRs.end()));
     std::vector<tray::Program> ps;
-    const auto initial = tray::Match(bs, rs);
-    AppendUnmatchedButtonPrograms(rs, initial, running, labels, version, ps);
-    const auto result = tray::Match(bs, rs, ps);
+    auto result = tray::Match(bs, rs);
+    AppendUnmatchedButtonPrograms(rs, result, running, labels, version, ps);
+    if (!ps.empty())
+        result = tray::Match(bs, rs, ps);
     tray_detail::FillDiagnostics(rs, result, diagnostics);
     std::vector<int> match;
+    match.reserve(result.items.size());
     for (const auto& item : result.items) {
         if (item.button == tray::kNone) {
             const auto& r = rs[item.record];
             Found f;
             f.tip = tray::FallbackRecordTip(r), f.promoted = r.promoted;
-            f.index = int(std::count_if(buttons.begin(), buttons.end(), [&](const Found& b) { return b.promoted == f.promoted; }));
+            f.index = int(f.promoted ? promoted : buttons.size() - promoted);
+            promoted += f.promoted;
             buttons.push_back(std::move(f));
         }
         Found& f = buttons[match.size()];
@@ -760,6 +766,7 @@ void TrayModel::RebuildSnapshot(bool forceNotify, std::optional<bool> shellAvail
 
 struct TrayModel::WorkerState {
     winrt::com_ptr<IUIAutomation> uia;
+    std::optional<tray::TargetKey> restoredPin;
     uint64_t nextImageVersion = 0;
     std::map<std::wstring, Picture> pictures;
     std::chrono::steady_clock::time_point retryAt = std::chrono::steady_clock::time_point::max();
@@ -876,7 +883,10 @@ void TrayModel::Worker()
             ws.retryAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
             Log(L"tray: shell recovery refresh scheduled delayMs=%u remaining=%u", delay, ws.retries);
         }
-        job.refresh ? RunRefreshJob(ws, session, findStart) : RunClickJob(ws.uia.get(), job, session, findStart);
+        if (job.refresh)
+            RunRefreshJob(ws, session, findStart);
+        else if (!tray_detail::ConsumeRestoredPin(ws.restoredPin, job.icon, job.action))
+            RunClickJob(ws.uia.get(), job, session, findStart, ws.restoredPin);
     }
     ws.uia = nullptr;
     winrt::uninit_apartment();

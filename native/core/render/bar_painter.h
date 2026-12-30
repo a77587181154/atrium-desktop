@@ -11,6 +11,7 @@
 #include "../icon_image.h"
 #include "../status.h"
 #include "bar_extras_painter.h"
+#include "bar_text.h"
 #include "glass_panel.h"
 #include "hover_wave.h"
 #include "icon.h"
@@ -183,6 +184,7 @@ private:
     void DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const SceneItem& it, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, D2D1_COLOR_F wash);
     winrt::com_ptr<IDWriteFactory3> dwrite_;
     winrt::com_ptr<ID2D1SolidColorBrush> contentBrush_;
+    BarText text_;
     winrt::com_ptr<ID2D1Effect> shadow_;
     BarExtrasPainter extras_;
     ImeGlyphCache imeCache_;
@@ -214,6 +216,14 @@ private:
     std::map<std::wstring, Motion> motion_;
     std::map<uint64_t, winrt::com_ptr<ID2D1Bitmap1>> bitmaps_;
     std::vector<uint64_t> usedBitmaps_; // scratch storage for one DrawContent
+    struct Badge {
+        D2D1_MATRIX_3X2_F transform;
+        D2D1_RECT_F icon, bounds;
+        D2D1_COLOR_F color;
+        int count;
+        float opacity;
+    };
+    std::vector<Badge> badges_; // drawn over the icons, including while they slide past each other
     std::map<std::tuple<int, int, std::wstring>, winrt::com_ptr<IDWriteTextFormat>> formats_;
     RoundStrokeCache roundStroke_;
     WifiGlyphCache wifiGlyphs_;

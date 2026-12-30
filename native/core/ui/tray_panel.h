@@ -23,6 +23,9 @@
 
 namespace atrium {
 
+std::vector<TrayIcon> TrayPanelIcons(const std::vector<TrayIcon>& icons);
+bool CanWakePinnedApp(const TrayIcon& selected, const std::vector<TrayIcon>& icons);
+
 inline bool TrayFollowCancelled(DWORD inputTime, DWORD clickInput, DWORD syntheticInput, bool syntheticInFlight, POINT anchor, POINT cursor,
                                 SIZE doubleClickRect, bool keyDown)
 {
@@ -55,9 +58,8 @@ public:
     void SetAttention(const std::vector<TaskItem>& tasks);
     // An icon waits for its app's attention: it flashes, or its app's window asks (a new message).
     bool HasAttention(const TrayIcon& icon) const;
-    // `icon` clicked somewhere else than in the panel (the menu bar's kept apps, `cell` on screen):
-    // the same left click, double click and menu as in the panel.
-    void ActivateIcon(const TrayIcon& selected, RECT cell, bool right);
+    // A menu bar pin can also activate its existing app window when its button disappears.
+    void ActivateIcon(const TrayIcon& selected, RECT cell, bool right, bool fromPin);
     void SetRadius(float dip)
     {
         radius_ = dip;

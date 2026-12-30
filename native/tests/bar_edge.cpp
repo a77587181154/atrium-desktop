@@ -3,7 +3,9 @@
 #include "bar_follow.h"
 #include "bar_stacking.h"
 #include "shell/displays.h"
+#include "shell/task_view.h"
 #include "ui/menu_bar.h"
+#include "ui/widget_stacking.h"
 
 #include <gtest/gtest.h>
 
@@ -152,6 +154,63 @@ TEST(BarEdgeTest, ShowDesktopAllowsDockToRegainTopmost)
     }
     EXPECT_TRUE(ShouldIgnoreTopmostCover(L"Shell_SecondaryTrayWnd", WS_POPUP, WS_EX_TOOLWINDOW, true, false, false));
     EXPECT_TRUE(ShouldIgnoreTopmostCover(L"#32768", WS_POPUP, WS_EX_TOPMOST, true, false, true));
+}
+
+TEST(BarEdgeTest, TaskViewRequiresVisibleTopmostShellCoverOnThisDisplay)
+{
+    constexpr auto kXaml = L"XamlExplorerHostIslandWindow";
+    const RECT primary{0, 0, 1920, 1080};
+    TaskViewFocus view;
+    view.Update(kTaskViewWasdk, true, false, {}, kScreen, 0);
+    EXPECT_FALSE(view.Active()); // idle WASDK host
+    view.Update(kXaml, false, true, kScreen, kScreen, 1);
+    EXPECT_FALSE(view.Active());
+    view.Update(kXaml, true, false, kScreen, kScreen, 2);
+    EXPECT_FALSE(view.Active());
+    view.Update(kXaml, true, true, ShortenEdge(kScreen, BarEdge::Bottom, 1), kScreen, 3);
+    EXPECT_FALSE(view.Active());
+    view.Update(kXaml, true, true, primary, kScreen, 4);
+    EXPECT_FALSE(view.Active());
+    view.Update(L"CabinetWClass", true, true, kScreen, kScreen, 5);
+    EXPECT_FALSE(view.Active());
+    view.Update(kTaskViewWasdk, true, true, kScreen, kScreen, 6);
+    ASSERT_TRUE(view.Active());
+    view.Update(kTaskViewWasdk, true, false, {}, primary, 7);
+    EXPECT_FALSE(view.Active()); // a Dock that moved to another display must not inherit the handoff
+}
+
+TEST(BarEdgeTest, TaskViewHandoffHasFixedDeadlineAndReleasesImmediatelyToDesktopOrApp)
+{
+    TaskViewFocus view;
+    view.Update(L"XamlExplorerHostIslandWindow", true, true, kScreen, kScreen, 0);
+    ASSERT_TRUE(view.Active());
+    view.Update(kTaskViewWasdk, true, false, {}, kScreen, 100);
+    view.Update(kTaskViewWasdk, true, false, {}, kScreen, 781);
+    EXPECT_TRUE(view.Active());
+    view.Update(L"XamlExplorerHostIslandWindow", true, true, kScreen, kScreen, 800);
+    EXPECT_EQ(view.handoffUntil, 0u);
+    view.Update(kTaskViewWasdk, true, false, {}, kScreen, 900);
+    view.Update(kTaskViewWasdk, true, false, {}, kScreen, 1799);
+    EXPECT_TRUE(view.Active());
+    view.Update(kTaskViewWasdk, true, false, {}, kScreen, 1800);
+    EXPECT_FALSE(view.Active());
+    for (const auto* next : {L"Progman", L"WorkerW", L"GameWindow"}) {
+        view.Update(L"MultitaskingViewFrame", true, true, kScreen, kScreen, 2000);
+        view.Update(kTaskViewWasdk, true, false, {}, kScreen, 2010);
+        ASSERT_TRUE(view.Active());
+        view.Update(next, true, true, kScreen, kScreen, 2020);
+        EXPECT_FALSE(view.Active());
+    }
+}
+
+TEST(BarEdgeTest, TaskViewHandoffPreservesWidgetBandAfterShowDesktop)
+{
+    StackWindow bridge{reinterpret_cast<HWND>(1), L"XamlExplorerHostIslandWindow_WASDK", {}};
+    StackWindow desktop{reinterpret_cast<HWND>(2), L"Progman", kScreen};
+    StackWindow sentinel{reinterpret_cast<HWND>(3), L"AtriumWidgetsLayerHelper", {}};
+    bridge.visible = desktop.visible = desktop.hasDefView = sentinel.sentinel = true;
+    const auto plan = ComputeWidgetStackPlan({bridge, desktop, sentinel}, kScreen, bridge.hwnd, false, true);
+    EXPECT_TRUE(plan.showDesktop && plan.topmostFloor);
 }
 
 TEST(BarEdgeTest, TopmostCoverPolicyIgnoresMenusAndOverlays)

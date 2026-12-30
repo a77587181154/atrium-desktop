@@ -1,14 +1,16 @@
-// Only the off-monitor ROI strips are shaded. EdgeSource contains the four
-// current source borders, copied on the GPU; no captured frame is retained.
+// Only the off-monitor ROI strips are shaded. Rows also cover the corners.
 cbuffer EdgeParams : register(b0)
 {
     int2 Origin;
     int2 Extent;
 };
-Texture2D EdgeSource : register(t0);
+Texture2D Rows : register(t0);
+Texture2D Columns : register(t1);
 
 float4 PS(float4 position : SV_Position) : SV_Target
 {
-    int2 pixel = clamp(int2(position.xy) + Origin, int2(0, 0), Extent - 1);
-    return EdgeSource.Load(int3(pixel, 0));
+    int2 p = int2(position.xy) + Origin;
+    if (p.y < 0 || p.y >= Extent.y)
+        return Rows.Load(int3(clamp(p.x, 0, Extent.x - 1), p.y < 0 ? 0 : 1, 0));
+    return Columns.Load(int3(p.x < 0 ? 0 : 1, p.y, 0));
 }

@@ -19,7 +19,7 @@ namespace atrium {
 
 namespace {
 
-constexpr UINT kCompareGroup = 16;
+constexpr UINT kCompareGroup = 32; // texels covered by one group in compare.hlsl
 
 struct HdrBackdropParams {
     int dstX;
@@ -139,20 +139,18 @@ void GlassRenderer::InitPipeline(bool overlay)
     D3D11_BUFFER_DESC cbd{sizeof(GlassParams), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
     Check(dev->CreateBuffer(&cbd, nullptr, cb_.put()));
     D3D11_BUFFER_DESC ccbd{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
-    Check(dev->CreateBuffer(&ccbd, nullptr, cmpCb_.put()));
     Check(dev->CreateBuffer(&ccbd, nullptr, edgeCb_.put()));
     D3D11_BUFFER_DESC hcbd{sizeof(HdrBackdropParams), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
     Check(dev->CreateBuffer(&hcbd, nullptr, hdrCb_.put()));
-    // Out[0] changed pixels, Out[1] max difference (per-tile slots unused here).
-    D3D11_BUFFER_DESC ob{4 * 4, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4};
+    D3D11_BUFFER_DESC ob{sizeof(UINT), D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(UINT)};
     Check(dev->CreateBuffer(&ob, nullptr, cmpOut_.put()));
-    D3D11_BUFFER_DESC sb{4 * 4, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
+    D3D11_BUFFER_DESC sb{sizeof(UINT), D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
     for (auto& s : slots_)
         Check(dev->CreateBuffer(&sb, nullptr, s.counters.put()));
     D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
     ud.Format = DXGI_FORMAT_UNKNOWN;
     ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-    ud.Buffer.NumElements = 4;
+    ud.Buffer.NumElements = 1;
     Check(dev->CreateUnorderedAccessView(cmpOut_.get(), &ud, cmpUav_.put()));
 
     D3D11_SAMPLER_DESC sd{};
@@ -277,10 +275,15 @@ void GlassRenderer::CreateSizeDependent()
     // A moving crop must not rebuild a different box-filter grid each frame.
     auto extent = [&](int size) { return alignedBackdrop_ ? UINT((size + 2 * kPad + 63 + 63) / 64 * 64) : UINT(size + 2 * kPad); };
     const UINT rw = roiW_ = extent(w_), rh = roiH_ = extent(h_);
+    // Keep the first mip at most 96 texels wide for luminance. ParamsFor
+    // samples up to LOD 5.5, so no pass needs levels past max(6, gridMip_).
+    gridMip_ = 0;
+    while ((rw >> gridMip_) > 96)
+        ++gridMip_;
     D3D11_TEXTURE2D_DESC td{};
     td.Width = rw;
     td.Height = rh;
-    td.MipLevels = 0;
+    td.MipLevels = 1 + std::max(6U, gridMip_);
     td.ArraySize = 1;
     td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     td.SampleDesc.Count = 1;
@@ -289,8 +292,10 @@ void GlassRenderer::CreateSizeDependent()
     roi_ = nullptr;
     roiSrv_ = nullptr;
     roiRtv_ = nullptr;
-    edgeSourceSrv_ = nullptr;
-    edgeSource_ = nullptr;
+    edgeRowsSrv_ = nullptr;
+    edgeRows_ = nullptr;
+    edgeColumnsSrv_ = nullptr;
+    edgeColumns_ = nullptr;
     hdrSourceSrv_ = nullptr;
     hdrSource_ = nullptr;
     Check(dev->CreateTexture2D(&td, nullptr, roi_.put()));
@@ -299,12 +304,6 @@ void GlassRenderer::CreateSizeDependent()
     rd.Format = td.Format;
     rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     Check(dev->CreateRenderTargetView(roi_.get(), &rd, roiRtv_.put()));
-    // Luminance grid: the first mip at most 96 texels wide (~16 px cells).
-    D3D11_TEXTURE2D_DESC created{};
-    roi_->GetDesc(&created);
-    gridMip_ = 0;
-    while (gridMip_ + 1 < created.MipLevels && (rw >> gridMip_) > 96)
-        ++gridMip_;
     gridW_ = std::max(1, int(rw >> gridMip_));
     gridH_ = std::max(1, int(rh >> gridMip_));
     D3D11_TEXTURE2D_DESC gd{UINT(gridW_), UINT(gridH_), 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
@@ -321,8 +320,6 @@ void GlassRenderer::CreateSizeDependent()
     Check(dev->CreateTexture2D(&td, nullptr, presented_.put()));
     Check(dev->CreateShaderResourceView(presented_.get(), nullptr, presentedSrv_.put()));
 
-    const UINT cp[4] = {rw, rh, 1, 1u << 30}; // one tile covering everything
-    gpu_.context->UpdateSubresource(cmpCb_.get(), 0, nullptr, cp, 0, 0);
     glassCache_ = nullptr;
     glassCacheRtv_ = nullptr;
     normParams_.clear();
@@ -439,28 +436,32 @@ void GlassRenderer::ConvertHdrBackdrop(ID3D11Texture2D* frame, const D3D11_TEXTU
 void GlassRenderer::ExtendBackdropEdges(ID3D11Texture2D* frame, const D3D11_TEXTURE2D_DESC& source, int x, int y)
 {
     auto* ctx = gpu_.context.get();
-    if (!edgeSource_) {
-        // Reused local scratch, allocated only at a monitor edge. Captured
-        // textures need not have SHADER_RESOURCE binding, so copy their borders.
-        D3D11_TEXTURE2D_DESC td{roiW_, roiH_, 1, 1, source.Format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
-        Check(gpu_.device->CreateTexture2D(&td, nullptr, edgeSource_.put()));
-        Check(gpu_.device->CreateShaderResourceView(edgeSource_.get(), nullptr, edgeSourceSrv_.put()));
+    if (!edgeRows_) {
+        // Captured textures need not support shader reads. Only the two outer
+        // rows and columns are sampled when extending the monitor borders.
+        D3D11_TEXTURE2D_DESC td{roiW_, 2, 1, 1, source.Format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
+        Check(gpu_.device->CreateTexture2D(&td, nullptr, edgeRows_.put()));
+        Check(gpu_.device->CreateShaderResourceView(edgeRows_.get(), nullptr, edgeRowsSrv_.put()));
+        td.Width = 2;
+        td.Height = roiH_;
+        Check(gpu_.device->CreateTexture2D(&td, nullptr, edgeColumns_.put()));
+        Check(gpu_.device->CreateShaderResourceView(edgeColumns_.get(), nullptr, edgeColumnsSrv_.put()));
     }
     const int l = std::clamp(x, 0, int(source.Width) - 1), t = std::clamp(y, 0, int(source.Height) - 1);
     const int r = std::clamp(x + int(roiW_), 1, int(source.Width)), b = std::clamp(y + int(roiH_), 1, int(source.Height));
     const int width = r - l, height = b - t;
-    auto copy = [&](UINT dx, UINT dy, int left, int top, int right, int bottom) {
+    auto copy = [&](ID3D11Texture2D* dst, UINT dx, UINT dy, int left, int top, int right, int bottom) {
         D3D11_BOX box{UINT(left), UINT(top), 0, UINT(right), UINT(bottom), 1};
-        ctx->CopySubresourceRegion(edgeSource_.get(), 0, dx, dy, 0, frame, 0, &box);
+        ctx->CopySubresourceRegion(dst, 0, dx, dy, 0, frame, 0, &box);
     };
     if (y < 0)
-        copy(0, 0, l, t, r, t + 1);
+        copy(edgeRows_.get(), 0, 0, l, t, r, t + 1);
     if (y + int(roiH_) > int(source.Height))
-        copy(0, UINT(height - 1), l, b - 1, r, b);
+        copy(edgeRows_.get(), 0, 1, l, b - 1, r, b);
     if (x < 0)
-        copy(0, 0, l, t, l + 1, b);
+        copy(edgeColumns_.get(), 0, 0, l, t, l + 1, b);
     if (x + int(roiW_) > int(source.Width))
-        copy(UINT(width - 1), 0, r - 1, t, r, b);
+        copy(edgeColumns_.get(), 1, 0, r - 1, t, r, b);
 
     const int params[] = {x - l, y - t, width, height};
     ctx->UpdateSubresource(edgeCb_.get(), 0, nullptr, params, 0, 0);
@@ -476,8 +477,8 @@ void GlassRenderer::ExtendBackdropEdges(ID3D11Texture2D* frame, const D3D11_TEXT
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs_.get(), nullptr, 0);
     ctx->PSSetShader(edgePs_.get(), nullptr, 0);
-    ID3D11ShaderResourceView* resource = edgeSourceSrv_.get();
-    ctx->PSSetShaderResources(0, 1, &resource);
+    ID3D11ShaderResourceView* borders[] = {edgeRowsSrv_.get(), edgeColumnsSrv_.get()};
+    ctx->PSSetShaderResources(0, 2, borders);
     auto draw = [&](int left, int top, int right, int bottom) {
         if (right <= left || bottom <= top)
             return;
@@ -490,8 +491,8 @@ void GlassRenderer::ExtendBackdropEdges(ID3D11Texture2D* frame, const D3D11_TEXT
     draw(0, bottom, int(roiW_), int(roiH_));
     draw(0, top, std::clamp(-x, 0, int(roiW_)), bottom);
     draw(std::clamp(int(source.Width) - x, 0, int(roiW_)), top, int(roiW_), bottom);
-    resource = nullptr;
-    ctx->PSSetShaderResources(0, 1, &resource);
+    ID3D11ShaderResourceView* empty[2] = {};
+    ctx->PSSetShaderResources(0, 2, empty);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     ctx->RSSetState(nullptr);
 }
@@ -520,8 +521,6 @@ bool GlassRenderer::QueueComparison()
     ctx->CSSetShaderResources(0, 2, srvs);
     ID3D11UnorderedAccessView* uav = cmpUav_.get();
     ctx->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-    ID3D11Buffer* cb = cmpCb_.get();
-    ctx->CSSetConstantBuffers(0, 1, &cb);
     ctx->Dispatch((roiW_ + kCompareGroup - 1) / kCompareGroup, (roiH_ + kCompareGroup - 1) / kCompareGroup, 1);
     ID3D11ShaderResourceView* noSrv[2] = {};
     ctx->CSSetShaderResources(0, 2, noSrv);
@@ -590,7 +589,7 @@ std::optional<Readback> GlassRenderer::Poll()
             break;
         inFlight_.pop_front();
         bool changed = r.changed || (merged && merged->changed);
-        merged = r;
+        merged = std::move(r);
         merged->changed = changed;
     }
     // Poll can run after the host's batch Flush. Submit deferred work here so
@@ -670,6 +669,8 @@ void GlassRenderer::RenderGlassShapes(ID3D11RenderTargetView* target, std::span<
     ID3D11SamplerState* s = sampler_.get();
     ctx->PSSetSamplers(0, 1, &s);
     for (const auto& p : shapes) {
+        if (p.fade >= 1.f)
+            continue; // Ink-only surfaces still sample the backdrop, but contribute no pixels.
         const bool basic = p.partCount < 0.5f && p.tailHeight <= 0 && p.waveHeight <= 0;
         ctx->PSSetShader(basic ? basicPs_.get() : ps_.get(), nullptr, 0);
         const D3D11_RECT sc = ShapeScissorRect(p, w_, h_);

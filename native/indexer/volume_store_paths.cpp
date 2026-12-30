@@ -92,6 +92,12 @@ VolumeStore::EncodedName VolumeStore::EncodeAndAppendName(std::wstring_view name
     if (name.size() > 16383)
         name = name.substr(0, 16383);
 
+    // Renames grow the pool independently. Budget up to 3 UTF-8 bytes per
+    // UTF-16 unit for each of the folded and original names, plus the length.
+    const size_t used = pool_.RawBytes().size();
+    if (!bulkBuilding_ && used >= 1024 * 1024 && pool_.MemoryBytes() - used < name.size() * 6 + sizeof(uint16_t))
+        pool_.ReserveBytes(used + used / 5);
+
     const bool isFolder = (baseFlags & kFlagFolder) != 0;
     uint8_t flags = static_cast<uint8_t>(baseFlags & static_cast<uint8_t>(~(kFlagBuildExt | kFlagHasCjk | kFlagAscii | kFlagFoldedSame)));
 

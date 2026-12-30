@@ -102,12 +102,8 @@ size_t FindBytes(const std::vector<BYTE>& data, size_t from, const BYTE* pattern
     return std::wstring::npos;
 }
 
-// PKEY_AppUserModel_ID; the shell's property key headers are kept out of this file.
-std::wstring ShellDisplayName(const std::wstring& parsingName, SIGDN kind)
+std::wstring ShellDisplayName(IShellItem* item, SIGDN kind)
 {
-    winrt::com_ptr<IShellItem> item;
-    if (FAILED(SHCreateItemFromParsingName(parsingName.c_str(), nullptr, IID_PPV_ARGS(item.put()))) || !item)
-        return {};
     PWSTR text = nullptr;
     std::wstring out;
     if (SUCCEEDED(item->GetDisplayName(kind, &text)) && text) {
@@ -142,14 +138,6 @@ bool IsRemoteShare(const std::wstring& path)
         }
     }
     return false;
-}
-
-bool IsDirectory(const std::wstring& path)
-{
-    if (IsRemoteShare(path))
-        return false; // never wait on an unreachable server
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
 } // namespace
@@ -229,7 +217,6 @@ std::vector<DestEntry> ParseDestList(const std::vector<BYTE>& raw)
         }
         DestEntry entry;
         entry.path.assign(reinterpret_cast<const wchar_t*>(raw.data() + at + 130), size_t(pathChars));
-        entry.real = entry.path; // "knownfolder:{GUID}" and "::{GUID}" are shell names
         entry.pin = Read<int>(raw, at + 108);
         entry.last = Read<long long>(raw, at + 100);
         const int store = Read<int>(raw, at + recordSize);
@@ -427,31 +414,17 @@ std::wstring RecentFolder()
     return out;
 }
 
-bool ResolveShellPath(std::wstring& path)
+bool ResolveShellPath(std::wstring& path, std::wstring* displayName = nullptr)
 {
     if (!path.starts_with(L"knownfolder:") && !path.starts_with(L"::"))
         return true;
-    const std::wstring resolved = ShellDisplayName(path, SIGDN_DESKTOPABSOLUTEPARSING);
-    if (resolved.empty())
+    winrt::com_ptr<IShellItem> item;
+    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.put()))) || !item)
         return false;
-    path = resolved;
-    return true;
-}
-
-JumpItem ItemForPath(const std::wstring& parsingName)
-{
-    JumpItem item;
-    std::wstring path = parsingName;
-    if (path.starts_with(L"knownfolder:") || path.starts_with(L"::")) {
-        // A known folder or shell namespace item: the shell knows its real path and name.
-        item.name = ShellDisplayName(parsingName, SIGDN_NORMALDISPLAY);
-        ResolveShellPath(path);
-    }
-    if (item.name.empty())
-        item.name = BaseName(path);
-    item.target = path;
-    item.folder = IsDirectory(path);
-    return item;
+    path = ShellDisplayName(item.get(), SIGDN_DESKTOPABSOLUTEPARSING);
+    if (displayName && !path.empty())
+        *displayName = ShellDisplayName(item.get(), SIGDN_NORMALDISPLAY);
+    return !path.empty();
 }
 
 // ---------------------------------------------------------------------------
@@ -545,7 +518,7 @@ void BuildIndex(const std::atomic<bool>& stop)
                 continue;
             }
             for (const DestEntry& entry : ParseDestList(ReadStream(storage.get(), L"DestList"))) {
-                std::wstring path = entry.real;
+                std::wstring path = entry.path;
                 if (!ResolveShellPath(path))
                     continue;
                 RecordIndexHash(byPath, FoldCase(path), hash);
@@ -668,61 +641,64 @@ std::wstring ResolveJumpHash(const std::wstring& appId, const std::wstring& exeP
     return hash;
 }
 
-std::vector<DestEntry> LoadAutomaticEntries(const std::wstring& recent, const std::wstring& hash, std::vector<JumpItem>& outPinned)
+std::vector<DestEntry> LoadAutomaticEntries(const std::wstring& recent, const std::wstring& hash)
 {
-    std::vector<DestEntry> recentEntries;
     winrt::com_ptr<IStorage> storage;
     const std::wstring path = recent + L"\\AutomaticDestinations\\" + hash + L".automaticDestinations-ms";
     const HRESULT hr = StgOpenStorage(path.c_str(), nullptr, STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, storage.put());
     if (FAILED(hr) || !storage) {
         if (FAILED(hr) && hr != STG_E_FILENOTFOUND)
             Log(L"jump: StgOpenStorage(%s) failed (0x%08X)", hash.c_str(), unsigned(hr));
-        return recentEntries;
+        return {};
     }
-    std::vector<DestEntry> pinnedEntries;
-    std::vector<DestEntry> entries = ParseDestList(ReadStream(storage.get(), L"DestList"));
-    Log(L"jump: parsed %zu entries from %s", entries.size(), hash.c_str());
-    for (DestEntry& entry : entries) {
-        if (entry.path.empty() || (entry.pin <= 0 && recentEntries.size() >= 24))
-            continue;
-        if (!ResolveShellPath(entry.real)) {
-            Log(L"jump: shell name '%s' does not resolve", entry.real.c_str());
-            continue;
-        }
-        // A network item is kept without asking: an offline share answers in
-        // tens of seconds, and the entry is the system's own recent item.
-        if (!entry.real.starts_with(L"::") && !IsRemoteShare(entry.real) && GetFileAttributesW(entry.real.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            if (entry.pin > 0)
-                Log(L"jump: pinned %d dropped '%s'", entry.pin, entry.real.c_str());
-            continue; // a drive that is gone: opening it would land on Documents
-        }
-        if (entry.pin > 0)
-            Log(L"jump: pinned %d '%s' -> '%s'", entry.pin, entry.path.c_str(), entry.real.c_str());
-        (entry.pin > 0 ? pinnedEntries : recentEntries).push_back(std::move(entry));
-    }
-    std::ranges::stable_sort(pinnedEntries, [](const DestEntry& a, const DestEntry& b) { return a.pin < b.pin; });
-    for (const DestEntry& entry : pinnedEntries)
-        outPinned.push_back(ItemForPath(entry.path));
-    return recentEntries;
+    return ParseDestList(ReadStream(storage.get(), L"DestList"));
 }
 
-std::vector<JumpItem> BuildRecentItems(const std::vector<DestEntry>& entries, const std::wstring& exePath, size_t max)
+} // namespace
+
+JumpListData BuildAutomaticJumpList(const std::vector<DestEntry>& entries, const std::wstring& exePath)
 {
-    std::vector<JumpItem> items;
+    constexpr size_t kRecentLimit = 5;
+    JumpListData data;
+    std::vector<std::pair<int, JumpItem>> pinned;
     for (const DestEntry& entry : entries) {
-        if (items.size() >= max)
-            break;
-        JumpItem item = ItemForPath(entry.path);
+        // Later pins still matter. Don't ask shell providers about invisible history (#601).
+        if (entry.path.empty() || (entry.pin <= 0 && data.recent.size() >= kRecentLimit))
+            continue;
+        JumpItem item;
+        item.target = entry.path;
+        if (!ResolveShellPath(item.target, &item.name)) {
+            Log(L"jump: shell name '%s' does not resolve", entry.path.c_str());
+            continue;
+        }
+        // Never wait for an offline share. Virtual folders have no filesystem attributes.
+        if (!item.target.starts_with(L"::") && !IsRemoteShare(item.target)) {
+            const DWORD attributes = GetFileAttributesW(item.target.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES)
+                continue;
+            item.folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        }
+        if (item.name.empty())
+            item.name = BaseName(item.target);
+        if (entry.pin > 0) {
+            pinned.emplace_back(entry.pin, std::move(item));
+            continue;
+        }
         if (!item.folder && !exePath.empty()) {
             item.program = exePath; // the app opened it, so the app reopens it
             item.args = L"\"" + item.target + L"\"";
         }
-        items.push_back(std::move(item));
+        data.recent.push_back(std::move(item));
     }
-    return items;
+    std::ranges::stable_sort(pinned, {}, &std::pair<int, JumpItem>::first);
+    for (auto& pin : pinned)
+        data.pinned.push_back(std::move(pin.second));
+    return data;
 }
 
-bool LoadCustomCategories(const std::wstring& recent, const std::wstring& hash, const std::vector<DestEntry>& recentEntries, const std::wstring& exePath,
+namespace {
+
+bool LoadCustomCategories(const std::wstring& recent, const std::wstring& hash, const std::vector<JumpItem>& recentItems,
                           std::vector<JumpCategory>& outCategories)
 {
     bool recentCovered = false;
@@ -735,7 +711,7 @@ bool LoadCustomCategories(const std::wstring& recent, const std::wstring& hash, 
             recentCovered = true;
             // A known category is not stored in the file: its rows are the automatic list.
             if (out.items.empty())
-                out.items = BuildRecentItems(recentEntries, exePath, 5);
+                out.items = recentItems;
         }
         if (out.items.empty())
             continue;
@@ -798,16 +774,15 @@ std::shared_ptr<const JumpListData> LoadJumpList(const std::wstring& appId, cons
     if (hash.empty())
         return nullptr;
     const std::wstring recent = RecentFolder();
-    auto data = std::make_shared<JumpListData>();
     if (recent.empty())
-        return data;
-    const std::vector<DestEntry> recentEntries = LoadAutomaticEntries(recent, hash, data->pinned);
-    const bool recentCovered = LoadCustomCategories(recent, hash, recentEntries, exePath, data->categories);
+        return std::make_shared<JumpListData>();
+    auto data = std::make_shared<JumpListData>(BuildAutomaticJumpList(LoadAutomaticEntries(recent, hash), exePath));
+    const bool recentCovered = LoadCustomCategories(recent, hash, data->recent, data->categories);
     // An app that registered categories opted out of the automatic recent list:
     // Windows then shows only what it registered (Chrome lists closed tabs and
     // tasks, not the files it was asked to open).
-    if (!recentCovered && data->categories.empty())
-        data->recent = BuildRecentItems(recentEntries, exePath, 5);
+    if (recentCovered || !data->categories.empty())
+        data->recent.clear();
     return data;
 }
 

@@ -40,6 +40,16 @@
 
 namespace atrium {
 
+namespace spotlight {
+
+// A hosted input control (e.g. Windows Settings) can belong to a different
+// thread than its foreground frame. Ignore a snapshot from another activation.
+inline HWND InputWindow(HWND foreground, const GUITHREADINFO& gui) { return gui.hwndActive == foreground && gui.hwndFocus ? gui.hwndFocus : foreground; }
+
+inline bool HasKeyboard(HWND panel, HWND foreground, HWND focus) { return panel && panel == foreground && panel == focus; }
+
+} // namespace spotlight
+
 class Spotlight {
 public:
     Spotlight(HINSTANCE instance, AppCatalog& catalog);
@@ -144,6 +154,7 @@ private:
     static D2D1_RECT_F RevealButton(float rowTop, float plateRight);
     bool OnReveal(POINT pt, int row) const;
     void OutsideMouseDown(POINT screen);
+    void SyncKeyboardFocus();
     void Finish();
     void Publish(); // the glass's shape and the window's region, at the height shown
     void IconWorker(HWND ui);

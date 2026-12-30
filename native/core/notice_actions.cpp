@@ -67,7 +67,8 @@ std::optional<TrayIcon> TrayIconOf(const TrayModel* tray, const Notice& n, bool 
 {
     if (!tray)
         return std::nullopt;
-    const auto icons = tray->Icons();
+    const auto snapshot = tray->IconSnapshot();
+    const auto& icons = *snapshot;
     if (!n.trayHostKey.empty())
         for (const TrayIcon& icon : icons)
             if (icon.hostKey == n.trayHostKey)
@@ -510,7 +511,7 @@ namespace {
 
 bool HasOtherTrayMessengerPid(Messenger m, DWORD pid, const TrayModel& tray)
 {
-    return std::ranges::any_of(tray.Icons(), [&](const TrayIcon& icon) {
+    return std::ranges::any_of(*tray.IconSnapshot(), [&](const TrayIcon& icon) {
         const DWORD iconPid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
         if (iconPid == 0 || iconPid == pid)
             return false;

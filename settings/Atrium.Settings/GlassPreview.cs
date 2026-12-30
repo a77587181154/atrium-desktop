@@ -76,11 +76,14 @@ internal readonly record struct GlassSpec(
     public int RiseInset => (int)MathF.Ceiling(WaveHeight); // extra room above the base shape
 
     // Mirror of ParamsFor() in bar.cpp. `scale` = target pixels per real DIP of the bar.
-    public static GlassSpec For(BarSettings s, double scale)
+    public static GlassSpec For(BarSettings s, double scale) => For(s.GlobalMaterial, scale) with { Radius = (float)(s.CornerRadius * scale) };
+
+    // Tiles bring their own corner radius. Only the material crosses to the rendering worker.
+    public static GlassSpec For(GlassMaterial s, double scale)
     {
         float tr = ((s.Tint >> 16) & 0xFF) / 255f, tg = ((s.Tint >> 8) & 0xFF) / 255f, tb = (s.Tint & 0xFF) / 255f;
         return new GlassSpec(
-            Radius: (float)(s.CornerRadius * scale),
+            Radius: 0,
             Edge: (float)(s.Edge * scale),
             Refract: (float)(s.Refraction * scale),
             Dispersion: (float)s.Dispersion,
@@ -103,14 +106,14 @@ internal static class GlassRenderer
 {
     // Each moving card owns transparent glass and its shadow, without pixels from the card in front.
     // scale > 0: tiles of a scaled-down desktop (the widget map), the glass scaled with them as DrawTiles does.
-    public static GlassOverlay[] CardOverlays(Backdrop bg, BarSettings material, double rs, IReadOnlyList<GlassTile> tiles, double scale = 0)
+    public static GlassOverlay[] CardOverlays(Backdrop bg, GlassMaterial material, double rs, IReadOnlyList<GlassTile> tiles, double scale = 0)
     {
         var result = new GlassOverlay[tiles.Count];
+        var glass = scale > 0 ? GlassSpec.For(material, scale * rs) : GlassSpec.For(material, rs) with { Rim = 0.12f };
         for (int i = 0; i < tiles.Count; i++)
         {
             var t = tiles[i];
-            var spec = scale > 0 ? GlassSpec.For(material, scale * rs) with { Radius = (float)(t.Radius * rs) }
-                                 : GlassSpec.For(material, rs) with { Radius = (float)(t.Radius * rs), Rim = 0.12f };
+            var spec = glass with { Radius = (float)(t.Radius * rs) };
             int inset = (int)spec.Inset, w = (int)Math.Round(t.W * rs), h = (int)Math.Round(t.H * rs);
             int pw = w + 2 * inset, ph = h + 2 * inset;
             byte[] px = new byte[pw * ph * 4];
@@ -121,7 +124,7 @@ internal static class GlassRenderer
     }
     private static readonly Vector2 Light = new(-0.6f, -0.8f);
 
-    public static float[] DrawTiles(Backdrop bg, byte[] pixels, BarSettings material, double scale, double rs,
+    public static float[] DrawTiles(Backdrop bg, byte[] pixels, GlassMaterial material, double scale, double rs,
                                     IReadOnlyList<GlassTile> tiles, GlassTile? bar)
     {
         Buffer.BlockCopy(bg.Base, 0, pixels, 0, pixels.Length);
@@ -169,8 +172,7 @@ internal static class GlassRenderer
     {
         float w = winW, h = winH, inset = p.Inset;
         float bx = w * 0.5f - inset, by = (h - p.RiseInset) * 0.5f - inset;
-        float r = MathF.Min(p.Radius, MathF.Min(bx, by));
-        var corner = CornerProfile.For(bx * 2, by * 2, r);
+        var corner = CornerProfile.For(bx * 2, by * 2, p.Radius);
         float py = ly + 0.5f, cy = py - (h + p.RiseInset) * 0.5f;
         float shadowK = 1f / MathF.Max(inset * 0.35f, 1f);
         float edge = MathF.Max(p.Edge, 1f);
@@ -185,9 +187,13 @@ internal static class GlassRenderer
         {
             float px = lx + 0.5f, cx = px - w * 0.5f;
             float y = WaveY(cx, cy, by, p);
-            float d = Sd(cx, y, bx, by, r);
-            float ds = Sd(cx, WaveY(cx, cy - inset * 0.25f, by, p), bx, by, r);
-            float shadowA = d >= 0 ? p.Shadow * MathF.Exp(-MathF.Max(ds, 0) * shadowK) : 0;
+            float d = Sd(cx, y, bx, by, corner);
+            float shadowA = 0;
+            if (d >= 0 && p.Shadow > 0)
+            {
+                float ds = Sd(cx, WaveY(cx, cy - inset * 0.25f, by, p), bx, by, corner);
+                shadowA = p.Shadow * MathF.Exp(-MathF.Max(ds, 0) * shadowK);
+            }
             int di = (rowBase + lx) * 4;
 
             if (d > 1.5f)
@@ -206,8 +212,8 @@ internal static class GlassRenderer
             const float Eps = 1f;
             float yr = WaveY(cx + Eps, cy, by, p), yl = WaveY(cx - Eps, cy, by, p);
             float yd = WaveY(cx, cy + Eps, by, p), yu = WaveY(cx, cy - Eps, by, p);
-            float gx = Sd(cx + Eps, yr, bx, by, r) - Sd(cx - Eps, yl, bx, by, r);
-            float gy = Sd(cx, yd, bx, by, r) - Sd(cx, yu, bx, by, r);
+            float gx = Sd(cx + Eps, yr, bx, by, corner) - Sd(cx - Eps, yl, bx, by, corner);
+            float gy = Sd(cx, yd, bx, by, corner) - Sd(cx, yu, bx, by, corner);
             float gl = MathF.Sqrt(gx * gx + gy * gy);
             float nx = 0, ny = 0;
             if (gl > 1e-5f) { nx = gx / gl; ny = gy / gl; }
@@ -245,7 +251,13 @@ internal static class GlassRenderer
             {
                 if (ox == 0 && oy == 0)
                 {
-                    sharp = Tex(bg, ix, iy, 0);
+                    // Clipped to the photo above, exactly at a level-zero texel centre.
+                    var pixel = Pixel(bg.Base, ((winY + ly) * bg.Width + winX + lx) * 4) * (1f / 255f);
+                    sharp = new Vector3(pixel.Z, pixel.Y, pixel.X);
+                }
+                else if (p.Dispersion == 0)
+                {
+                    sharp = Tex(bg, ix + ox, iy + oy, 0);
                 }
                 else
                 {
@@ -326,10 +338,9 @@ internal static class GlassRenderer
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float Sd(float x, float y, float bx, float by, float r)
+    private static float Sd(float x, float y, float bx, float by, CornerProfile corner)
     {
-        var corner = CornerProfile.For(bx * 2, by * 2, r);
-        r = corner.Reach;
+        float r = corner.Reach;
         float qx = MathF.Abs(x) - bx + r, qy = MathF.Abs(y) - by + r;
         if (MathF.Min(qx, qy) <= 0) return MathF.Max(qx, qy) - r;
         if (r <= 0) return MathF.Sqrt(qx * qx + qy * qy);

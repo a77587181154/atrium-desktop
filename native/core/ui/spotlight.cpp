@@ -6,8 +6,6 @@
 #include "localization.h"
 #include "log.h"
 #include "shell/keyboard_hook.h"
-#include "shell/recent_files.h"
-#include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/shell_taskbar.h"
 
@@ -84,15 +82,6 @@ std::wstring FriendlyFolder(const std::wstring& folder)
     return out;
 }
 
-void Reveal(const std::wstring& path)
-{
-    PIDLIST_ABSOLUTE item = nullptr;
-    if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr)) && item) {
-        SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
-        CoTaskMemFree(item);
-    }
-}
-
 } // namespace
 
 Spotlight::Spotlight(HINSTANCE instance, AppCatalog& catalog)
@@ -166,19 +155,24 @@ void Spotlight::Open(RECT work, HWND previous)
     const RECT rect{cx - halfW, top, cx + halfW, top + std::lround(maxH_ * s)};
     surface_.SetRadius(std::max(radius_, design::kRadiusXl));
     Publish();
-    field_.SetFocused(true);
     // Activate once, after attaching to the foreground input queue. Activating in
     // Show first can deliver WA_INACTIVE during the attach and close the search.
     surface_.Show(rect, false, POINT{cx, top + std::lround(spotlight::kFieldH * s / 2)});
-    if (const HWND fg = GetForegroundWindow(); fg != surface_.Hwnd()) {
-        ForegroundAttach attach(fg);
-        SetForegroundWindow(surface_.Hwnd());
-        SetFocus(surface_.Hwnd());
+    const HWND panel = surface_.Hwnd();
+    if (const HWND fg = GetForegroundWindow(); fg != panel) {
+        GUITHREADINFO gui{sizeof(gui)};
+        ForegroundAttach attach(GetGUIThreadInfo(0, &gui) ? spotlight::InputWindow(fg, gui) : fg);
+        SetForegroundWindow(panel);
     }
+    // SetFocus on our own queue, once detached, and only if activation succeeded.
+    if (closing_)
+        return;
+    if (GetForegroundWindow() == panel && GetFocus() != panel)
+        SetFocus(panel);
+    SyncKeyboardFocus();
     if (mouseWatcherToken_ <= 0)
         mouseWatcherToken_ = KeyboardHook::Instance().AddMouseDownWatcher(surface_.Hwnd(), kOutsideClickMsg);
     lastPaint_ = ClockMs();
-    field_.PlaceIme();
     catalog_.Refresh();
     if (!fileSearch_) {
         fileSearch_ = std::make_unique<filesearch::FileSearch>(surface_.Hwnd(), kFilesMsg);
@@ -314,7 +308,7 @@ void Spotlight::QueryChanged(Scope scope, Source source)
     ResultsChanged();
     field_.SetPlaceholder(Tr(scope == Scope::All ? L"Spotlight Search" : kScopeHints[size_t(scope) - 1]), false);
     KillTimer(surface_.Hwnd(), kQueryTimer);
-    if (fileSearch_ && !query.empty())
+    if (fileSearch_ && results_.WantsFiles())
         SetTimer(surface_.Hwnd(), kQueryTimer, kQueryDelayMs, nullptr);
     surface_.Invalidate();
     field_.PlaceIme();
@@ -668,58 +662,6 @@ void Spotlight::OnIconsReady()
     }
     if (updated)
         surface_.Invalidate();
-}
-
-void Spotlight::IconWorker(HWND ui)
-{
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    for (;;) {
-        std::wstring revealPath;
-        std::wstring recentAddPath;
-        IconJob job;
-        bool hasReveal = false;
-        bool hasRecentAdd = false;
-        {
-            std::unique_lock lock(iconMu_);
-            iconCv_.wait(lock, [this] { return iconStop_ || !revealJobs_.empty() || !recentAddJobs_.empty() || !iconJobs_.empty(); });
-            if (iconStop_)
-                break;
-            if (!revealJobs_.empty()) {
-                revealPath = std::move(revealJobs_.front());
-                revealJobs_.pop_front();
-                hasReveal = true;
-            } else if (!recentAddJobs_.empty()) {
-                recentAddPath = std::move(recentAddJobs_.front());
-                recentAddJobs_.pop_front();
-                hasRecentAdd = true;
-            } else {
-                job = std::move(iconJobs_.front());
-                iconJobs_.pop_front();
-            }
-        }
-        if (hasReveal) {
-            Reveal(revealPath);
-            continue;
-        }
-        if (hasRecentAdd) {
-            recent::Add(recentAddPath);
-            continue;
-        }
-        IconRead read{std::move(job.path), job.px, {}};
-        LoadShellImage(read.path, std::max(16, read.px), read.image);
-        bool postWake = false;
-        {
-            std::lock_guard lock(iconMu_);
-            if (iconStop_)
-                break;
-            postWake = iconResults_.empty();
-            iconResults_.push_back(std::move(read));
-        }
-        if (postWake)
-            PostMessageW(ui, kIconMsg, 0, 0);
-    }
-    if (SUCCEEDED(com))
-        CoUninitialize();
 }
 
 } // namespace atrium

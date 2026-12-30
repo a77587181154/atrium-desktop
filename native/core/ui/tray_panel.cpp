@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -48,6 +49,61 @@ std::optional<size_t> FindTargetIndex(const std::vector<TrayIcon>& icons, const 
 }
 
 } // namespace
+
+// One live registration can be ambiguous between several identical UIA buttons
+// (#598). Keep each button's own action and borrow only the picture for the grid.
+std::vector<TrayIcon> TrayPanelIcons(const std::vector<TrayIcon>& icons)
+{
+    const auto unknown = [](const TrayIcon& t) {
+        return t.recordId.empty() && t.exe.empty() && !t.runtimeId.empty() && !t.image && !t.explorerTarget && !t.tip.empty();
+    };
+    // In the normal case there is no ambiguity. Do not build a tip index on that path.
+    if (std::ranges::none_of(icons, &TrayIcon::fromRecord) || std::ranges::count_if(icons, unknown) < 2)
+        return icons;
+
+    struct Group {
+        tray::ShellSession shell;
+        const TrayIcon* record = nullptr;
+        size_t buttons = 0;
+        bool blocked = false;
+    };
+    std::map<std::pair<bool, std::wstring_view>, Group> groups;
+    for (const auto& icon : icons) {
+        if (!unknown(icon))
+            continue;
+        auto& group = groups[{icon.promoted, icon.tip}];
+        if (group.buttons && group.shell != icon.shell)
+            group.blocked = true;
+        ++group.buttons;
+        group.shell = icon.shell;
+    }
+    for (const auto& icon : icons) {
+        if (unknown(icon))
+            continue;
+        const auto it = groups.find({icon.promoted, icon.tip});
+        if (it == groups.end() || it->second.buttons < 2)
+            continue;
+        auto& group = it->second;
+        if (!group.record && icon.fromRecord && !icon.explorerTarget && icon.shell.Valid() && icon.shell == group.shell && icon.recordId.starts_with(L"uid:"))
+            group.record = &icon;
+        else
+            group.blocked = true;
+    }
+    std::vector<TrayIcon> grid;
+    grid.reserve(icons.size());
+    for (const auto& icon : icons) {
+        const auto it = groups.find({icon.promoted, icon.tip});
+        const auto* record = it == groups.end() || it->second.blocked ? nullptr : it->second.record;
+        if (&icon == record)
+            continue;
+        auto& copy = grid.emplace_back(icon);
+        if (record) {
+            copy.image = record->image, copy.imageVersion = record->imageVersion;
+            copy.inked = record->inked, copy.inkedOnLight = record->inkedOnLight;
+        }
+    }
+    return grid;
+}
 
 std::optional<size_t> TrayPanel::IconIndex(std::wstring_view id)
 {
@@ -131,7 +187,7 @@ void TrayPanel::Open(RECT anchor, RECT bar, HWND previous)
     yieldedTopmost_ = false, hoverSettle_ = false, reflowOnRefresh_ = true;
     EndPopupSession();
     previous_ = previous, anchor_ = anchor, bar_ = bar;
-    icons_ = model_.Icons(), columns_ = 0, columns_ = Cols();
+    icons_ = TrayPanelIcons(*model_.IconSnapshot()), columns_ = 0, columns_ = Cols();
     hover_.clear(), pressed_.clear(), states_.Clear(), openedMs_ = ClockMs();
     pressedIcon_.reset(), dragArmed_ = dragging_ = false, dragStart_ = {};
     model_.Refresh();
@@ -189,7 +245,8 @@ bool TrayPanel::PressedIconLive()
 {
     if (!pressedIcon_)
         return false;
-    const std::vector<TrayIcon> current = model_.Icons();
+    const auto snapshot = model_.IconSnapshot();
+    const auto& current = *snapshot;
     const tray::TargetKey key = pressedIcon_->Target();
     if (key.shell.Valid())
         return FindTargetIndex(current, key).has_value();
@@ -206,7 +263,7 @@ void TrayPanel::Refresh()
     if (!pressed_.empty() || dragArmed_) {
         if (pressedIcon_ && !PressedIconLive()) {
             CancelDrag();
-            icons_ = model_.Icons();
+            icons_ = TrayPanelIcons(*model_.IconSnapshot());
             Place();
         }
         return;
@@ -215,7 +272,7 @@ void TrayPanel::Refresh()
     const auto hoverIdx = IconIndex(hover_), tipIdx = IconIndex(tipFor_);
     const auto hoverTarget = hoverIdx && *hoverIdx < icons_.size() ? std::optional(icons_[*hoverIdx].Target()) : std::nullopt;
     const auto tipTarget = tipIdx && *tipIdx < icons_.size() ? std::optional(icons_[*tipIdx].Target()) : std::nullopt;
-    auto fresh = model_.Icons();
+    auto fresh = TrayPanelIcons(*model_.IconSnapshot());
     std::vector<tray::TargetKey> oldKeys, freshKeys;
     for (const auto& icon : icons_)
         oldKeys.push_back(icon.Target());
@@ -518,10 +575,22 @@ void TrayPanel::Activate(const std::wstring& id, bool right)
     const std::optional<size_t> idx = IconIndex(id);
     if (!idx || *idx >= icons_.size())
         return;
-    ActivateIcon(pressedIcon_.value_or(icons_[*idx]), CellScreenRect(*idx), right);
+    ActivateIcon(pressedIcon_.value_or(icons_[*idx]), CellScreenRect(*idx), right, false);
 }
 
-void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right)
+// A pin matched only by running program has no stable Explorer registration (#629).
+// Allow the same existing-window fallback as a Dock pin, never a guessed tray click.
+bool CanWakePinnedApp(const TrayIcon& selected, const std::vector<TrayIcon>& icons)
+{
+    if (!selected.trustedIdentity || selected.exe.empty() || !selected.hostKey.empty() || !selected.recordId.empty() || selected.explorerTarget ||
+        selected.runtimeId.empty() || selected.matchMethod != tray::MethodName(tray::Method::Running) || IsMultiInstanceMessenger(selected.exe))
+        return false;
+    const auto it = std::ranges::find(icons, selected.exe, &TrayIcon::exe);
+    return it != icons.end() && tray::SameGestureTarget(selected.Target(), it->Target()) &&
+           std::find_if(it + 1, icons.end(), [&](const TrayIcon& icon) { return icon.exe == selected.exe; }) == icons.end();
+}
+
+void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right, bool fromPin)
 {
     if (!surface_.Visible())
         previous_ = GetForegroundWindow(); // from the menu bar: focus comes back to the app in front
@@ -543,7 +612,8 @@ void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right)
     if (second) {
         model_.DoubleClick(selected, true, cell), lastClick_.reset(), Close();
     } else {
-        model_.Click(selected, false, cell);
+        const bool pinnedProgram = fromPin && selected.recordId.empty() && CanWakePinnedApp(selected, *model_.IconSnapshot());
+        model_.Click(selected, false, cell, pinnedProgram);
         lastClick_ = selected, lastAt_ = at, lastWhen_ = GetTickCount64();
         SetTimer(surface_.Hwnd(), kClickTimer, GetDoubleClickTime(), nullptr);
     }

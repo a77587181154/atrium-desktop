@@ -195,8 +195,8 @@ public sealed partial class MainWindow
     // ---- A page's scene: the picture, the bar and the popup above it ----
 
     // Material: the bar's (the first tile); PopupMaterial: the popup's pieces.
-    private sealed record GlassJob(int Id, double W, double H, double Rs, bool Low, double Scale, Lazy<Photo> Photo, int PhotoGeneration, BarSettings Material,
-                                   BarSettings PopupMaterial, GlassTile[] Tiles, object State);
+    private sealed record GlassJob(int Id, double W, double H, double Rs, bool Low, double Scale, Lazy<Photo> Photo, int PhotoGeneration,
+                                   GlassMaterial Material, GlassMaterial PopupMaterial, GlassTile[] Tiles, object State);
     private sealed record GlassFrame(int Id, GlassTile[] Tiles, GlassOverlay[] Overlays, double Rs, bool Low, double Ms, object State);
 
     // The backdrop and its mip levels are immutable. All module previews in one window use
@@ -219,6 +219,7 @@ public sealed partial class MainWindow
         protected readonly Canvas Marks = new() { IsHitTestVisible = false };
         private readonly ScaleTransform _marksScale = new();
         private readonly List<Image> _glass = [];
+        private GlassOverlay? _shownBar;
         private readonly LatestWorker<GlassJob> _worker;
 
         protected double W, H, S;
@@ -233,7 +234,8 @@ public sealed partial class MainWindow
         private Microsoft.UI.Dispatching.DispatcherQueueTimer? _replayTimer;
         private long _last;
         private int _posted, _applied;
-        private string _postedKey = "";
+        private (BackdropKey Backdrop, double Scale, GlassMaterial Bar, GlassMaterial Popup)? _postedKey;
+        private GlassTile[] _postedTiles = [];
         private bool _postedLow;
         // In motion the glass is rendered at a share of the resolution, smaller if a frame took long.
         private static readonly double[] MotionScales = [0.5, 0.35];
@@ -304,7 +306,7 @@ public sealed partial class MainWindow
             visual.Opacity = 0;
             _popPending = _open;
             _shown = null;
-            _postedKey = "";
+            _postedKey = null;
             Entered();
             if (Fit()) Kick();
         }
@@ -319,7 +321,7 @@ public sealed partial class MainWindow
             Left();
         }
         public void Stop() { Leave(); _worker.Stop(); }
-        public void Resize() { if (!Active) return; _postedKey = ""; if (Fit()) Kick(); }
+        public void Resize() { if (!Active) return; _postedKey = null; if (Fit()) Kick(); }
 
         public void Refresh()
         {
@@ -357,7 +359,7 @@ public sealed partial class MainWindow
                 else PopOut();
             }
             Refreshed();
-            _postedKey = ""; // the material or the picture may have changed
+            _postedKey = null; // the material or the picture may have changed
             Kick();
         }
 
@@ -440,11 +442,12 @@ public sealed partial class MainWindow
             double rs = Math.Clamp(M.Content.XamlRoot?.RasterizationScale ?? 1, 1, 2);
             if (moving && !_postedLow) _motion = 1; // a motion starts on the smaller one: the first frames come at once
             double r = moving ? rs * MotionScales[_motion] : rs;
-            var bar = M.CurrentSettings.ForSurface(MaterialSurface.Taskbar);
-            var popup = M.CurrentSettings.ForSurface(Surface);
-            string key = string.Join(";", all) + $"|{r}|{W}x{H}|{Photo.Generation}|{GlassSpec.For(bar, S * rs)}|{GlassSpec.For(popup, S * rs)}";
-            if (key == _postedKey) return;
+            var bar = M.CurrentSettings.MaterialFor(MaterialSurface.Taskbar);
+            var popup = M.CurrentSettings.MaterialFor(Surface);
+            var key = (new BackdropKey(W, H, r, Photo.Generation), S, bar, popup);
+            if (_postedKey == key && _postedTiles.AsSpan().SequenceEqual(all)) return;
             _postedKey = key;
+            _postedTiles = all;
             _postedLow = moving;
             _worker.Post(new GlassJob(++_posted, W, H, r, moving, S, Photo.Capture(), Photo.Generation, bar, popup, all, (Bar, state)));
         }
@@ -507,7 +510,12 @@ public sealed partial class MainWindow
             if (!Active || f.Id < _applied) return;
             _applied = f.Id;
             if (f.Low) _motion = _motion == 0 && f.Ms > 16 ? 1 : _motion == 1 && f.Ms < 7 ? 0 : _motion;
-            Show(_barGlass, f.Tiles[0], f.Overlays[0], f.Rs);
+            // A moving popup often reuses the same bar. Its cache key includes placement and scale.
+            if (!ReferenceEquals(_shownBar, f.Overlays[0]))
+            {
+                Show(_barGlass, f.Tiles[0], f.Overlays[0], f.Rs);
+                _shownBar = f.Overlays[0];
+            }
             _barDark = DarkInk(f.Overlays[0].Luma);
             for (int i = 1; i < f.Tiles.Length; i++)
             {
@@ -653,7 +661,7 @@ public sealed partial class MainWindow
                 if (!ReferenceEquals(_replayTimer, timer) || !Active || M._session.Closed) return;
                 _replayTimer = null;
                 between();
-                _postedKey = "";
+                _postedKey = null;
                 if (Active && _open) PopIn();
             };
             timer.Start();

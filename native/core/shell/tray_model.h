@@ -70,6 +70,17 @@ struct TrayIcon {
 };
 
 namespace tray_detail {
+// A failed tray click that restored a pinned app's window already completed the
+// gesture. Only its immediately following double-click continuation is redundant.
+inline bool ConsumeRestoredPin(std::optional<tray::TargetKey>& restored, const TrayIcon& icon, tray::Action action)
+{
+    if (!restored)
+        return false;
+    const bool same = action == tray::Action::DoubleContinuation && tray::SameGestureTarget(*restored, icon.Target());
+    restored.reset();
+    return same;
+}
+
 struct Found {
     winrt::com_ptr<IUnknown> element;
     HWND host = nullptr;    // the XAML button's top-level window: the taskbar or the overflow popup
@@ -86,9 +97,20 @@ inline bool ShouldRetryInOverflow(tray::Action action, tray::Outcome outcome, tr
 {
     if (outcome != tray::Outcome::Unavailable || (target && (target->toolbar || (target->promoted && target->element))))
         return false;
+    if (resolution == tray::Resolution::Conflict || resolution == tray::Resolution::Ambiguous || resolution == tray::Resolution::ShellChanged)
+        return false;
     // Explorer may not create the button until the overflow opens. Only retry a missing
     // context menu on the exact record, never by executable (one app can own several).
     return action != tray::Action::Right || (resolution == tray::Resolution::Record && target && !target->element);
+}
+
+// A record can exist before Explorer materializes its button. Neither the XAML
+// nor the classic route can send anything without that element.
+template<class Invoke, class Observe> inline tray::DispatchResult DispatchButton(const Found* target, tray::Action action, Invoke invoke, Observe observe)
+{
+    if (!target || !target->element)
+        return {};
+    return tray::Dispatch(action, target->toolbar != nullptr, invoke, observe);
 }
 
 struct Record {
@@ -109,7 +131,7 @@ std::vector<Found> FindButtons(IUIAutomation* uia, bool& available);
 std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& records, bool& ordered, const std::vector<PinnedApp>& apps = {},
                               ReadDiagnostics* diagnostics = nullptr);
 HWND OverflowWindow();
-bool ShowOverflow(IUIAutomation* uia, HANDLE stopEvent = nullptr);
+bool ShowOverflow(IUIAutomation* uia, HANDLE stopEvent = nullptr, std::vector<Found>* visibleButtons = nullptr);
 bool DecodeIconSnapshotPng(const std::vector<BYTE>& bytes, IconImage& out);
 
 inline bool AllowCoreRecordAppIconResolve(bool hasDesktopAgent, PrivilegeMode mode) { return !hasDesktopAgent && mode != PrivilegeMode::ElevatedSplit; }
@@ -337,11 +359,13 @@ public:
     TrayModel& operator=(const TrayModel&) = delete;
 
     void Refresh(); // asynchronous
-    std::vector<TrayIcon> Icons() const
+    // Keep this handle while borrowing icons. Refresh publishes a new immutable list.
+    std::shared_ptr<const std::vector<TrayIcon>> IconSnapshot() const
     {
         std::lock_guard g(mutex_);
-        return snapshot_ ? *snapshot_ : std::vector<TrayIcon>{};
+        return snapshot_;
     }
+    std::vector<TrayIcon> Icons() const { return *IconSnapshot(); }
     bool Loaded() const
     {
         std::lock_guard g(mutex_);
@@ -353,7 +377,7 @@ public:
         return available_;
     }
     // A left click (Invoke) or a right click (the context menu) on `icon`.
-    void Click(const TrayIcon& icon, bool right, RECT cell = {});
+    void Click(const TrayIcon& icon, bool right, RECT cell = {}, bool pinnedProgram = false);
     void DoubleClick(const TrayIcon& icon, bool continuation = false, RECT cell = {});
     void OpenSystemTray(); // explicit asynchronous fallback
     // GetLastInputInfo time of the last real pointer click sent to a tray button (0: none).
@@ -457,11 +481,12 @@ private:
         std::optional<tray::HostAction> remote;
         POINT at{};
         RECT cell{};
+        bool pinnedProgram = false;
     };
     struct WorkerState;
     void Worker();
     bool DequeueWorkerJob(WorkerState& ws, Job& job);
-    void RunClickJob(IUIAutomation* uia, const Job& job, const tray::ShellSession& session, ULONGLONG findStart);
+    void RunClickJob(IUIAutomation* uia, const Job& job, const tray::ShellSession& session, ULONGLONG findStart, std::optional<tray::TargetKey>& restoredPin);
     void RunRefreshJob(WorkerState& ws, const tray::ShellSession& session, ULONGLONG findStart);
     void RunMetaJob(const std::vector<std::wstring>& exes);
     void EnqueueMetaJobLocked(std::vector<std::wstring> exes);

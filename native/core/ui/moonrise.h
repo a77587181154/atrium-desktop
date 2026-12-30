@@ -18,6 +18,9 @@
 namespace atrium {
 
 class Bar;
+class Canvas;
+
+void PaintMoonSea(Canvas& canvas, const MoonSeaModel& sea, MoonEdge edge, float width, float height, double now);
 
 struct MoonConfig {
     BuoyTuning buoy{};

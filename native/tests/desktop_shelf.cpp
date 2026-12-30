@@ -2,6 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <shobjidl.h>
+#include <winrt/base.h>
+
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -101,7 +104,51 @@ void WriteEmptyFile(const std::filesystem::path& p)
     f << "x";
 }
 
+void SaveShortcut(const std::filesystem::path& link, const std::filesystem::path& target)
+{
+    winrt::com_ptr<IShellLinkW> shell;
+    ASSERT_HRESULT_SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(shell.put())));
+    ASSERT_HRESULT_SUCCEEDED(shell->SetPath(target.c_str()));
+    ASSERT_HRESULT_SUCCEEDED(shell.as<IPersistFile>()->Save(link.c_str(), TRUE));
+}
+
 } // namespace
+
+TEST(DesktopShelfTest, ShortcutsAddedWhileActiveKeepTheirOwnPathsAndIcons)
+{
+    TempShelfDir tmp(L"shortcuts");
+    const auto dir = tmp.root / L"desktop";
+    std::filesystem::create_directories(dir);
+    const auto script = tmp.root / L"example.bat";
+    WriteEmptyFile(script);
+    wchar_t exe[MAX_PATH]{};
+    ASSERT_NE(GetModuleFileNameW(nullptr, exe, MAX_PATH), 0u);
+    ShelfNotifyWindow win;
+    ASSERT_NE(win.hwnd, nullptr);
+    DesktopShelf shelf(win.hwnd, ShelfNotifyWindow::kMsg, {dir.wstring()});
+    shelf.SetActivity(DesktopShelf::Activity::Active, 48);
+    const auto start = GetTickCount64();
+    while (!shelf.Read() && GetTickCount64() - start < 3000)
+        win.PumpFor(10);
+    ASSERT_TRUE(shelf.Read());
+    // The same two cases as Explorer's Send to Desktop. Neither link is executed.
+    const auto batchLink = dir / L"Script.lnk", appLink = dir / L"Application.lnk";
+    ASSERT_NO_FATAL_FAILURE(SaveShortcut(batchLink, script));
+    ASSERT_NO_FATAL_FAILURE(SaveShortcut(appLink, exe));
+    const auto added = GetTickCount64();
+    std::vector<ShelfItem> items;
+    do {
+        win.PumpFor(25);
+        items = shelf.Latest();
+    } while ((items.size() != 2 || !items[0].icon || !items[1].icon) && GetTickCount64() - added < 5000);
+    ASSERT_EQ(items.size(), 2u);
+    for (const auto& item : items) {
+        EXPECT_EQ(item.kind, ShelfKind::App);
+        EXPECT_EQ(item.path, (dir / (item.name + L".lnk")).wstring());
+        ASSERT_TRUE(item.icon);
+        EXPECT_FALSE(item.icon->Empty());
+    }
+}
 
 TEST(DesktopShelfTest, WorkerObservesTempDirectoryAndStopsCleanly)
 {
@@ -114,15 +161,16 @@ TEST(DesktopShelfTest, WorkerObservesTempDirectoryAndStopsCleanly)
     ASSERT_NE(win.hwnd, nullptr);
     {
         DesktopShelf shelf(win.hwnd, ShelfNotifyWindow::kMsg, {dir1.wstring()});
-        shelf.SetActive(true, 32);
+        shelf.SetActivity(DesktopShelf::Activity::Active, 32);
 
         // Wait for both the names and the icon. The next scan must reuse this trailing icon.
         auto waitForIcon = [&](int before, const wchar_t* name) {
             const ULONGLONG deadline = GetTickCount64() + 5000;
             while (GetTickCount64() < deadline) {
                 win.PumpFor(20);
-                if (win.notifications.load() >= before + 2)
-                    return std::ranges::any_of(shelf.Latest(), [&](const ShelfItem& it) { return it.name == name && it.icon; });
+                if (win.notifications.load() >= before + 2 &&
+                    std::ranges::any_of(shelf.Latest(), [&](const ShelfItem& it) { return it.name == name && it.icon; }))
+                    return true;
             }
             return false;
         };
@@ -130,7 +178,25 @@ TEST(DesktopShelfTest, WorkerObservesTempDirectoryAndStopsCleanly)
         const int beforeNotes = win.notifications.load();
         WriteEmptyFile(dir1 / L"added.txt");
         EXPECT_TRUE(waitForIcon(beforeNotes, L"added.txt")) << "A cached last item must not suppress the new icon notification";
-        shelf.SetActive(false, 32);
+        ASSERT_FALSE(shelf.Latest().empty());
+        std::weak_ptr<const IconImage> first = shelf.Latest().front().icon;
+        ASSERT_FALSE(first.expired());
+        shelf.SetActivity(DesktopShelf::Activity::Parked, 48);
+        EXPECT_FALSE(first.expired());
+        shelf.SetActivity(DesktopShelf::Activity::Active, 32);
+        ASSERT_FALSE(shelf.Latest().empty());
+        EXPECT_EQ(shelf.Latest().front().icon, first.lock());
+
+        shelf.SetActivity(DesktopShelf::Activity::Unused, 32);
+        EXPECT_FALSE(shelf.Read());
+        EXPECT_TRUE(shelf.Latest().empty());
+        const ULONGLONG deadline = GetTickCount64() + 5000;
+        while (!first.expired() && GetTickCount64() < deadline)
+            win.PumpFor(10);
+        EXPECT_TRUE(first.expired());
+        const int beforeRestart = win.notifications.load();
+        shelf.SetActivity(DesktopShelf::Activity::Active, 32);
+        EXPECT_TRUE(waitForIcon(beforeRestart, L"initial.txt"));
     }
 }
 

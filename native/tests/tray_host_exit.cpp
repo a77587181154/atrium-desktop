@@ -7,7 +7,71 @@
 
 using namespace atrium;
 
+namespace atrium {
+
+struct TrayHostTestAccess {
+    static void Record(TrayHost& host, HWND owner, const std::wstring& key, UINT uid, DWORD message, UINT flags, UINT callback)
+    {
+        tray_wire::NotifyIconData32 data{};
+        data.uFlags = flags;
+        data.uID = uid;
+        data.uCallbackMessage = callback;
+        auto image = std::make_shared<IconImage>(IconImage::FromBgra(1, 1, {0, 0, 0, 255}));
+        host.Record(message, sizeof(tray_wire::TrayNotifyData), &data, owner, false, key, std::move(image), TRUE);
+    }
+};
+
+} // namespace atrium
+
 namespace {
+
+TEST(TrayHostExitTest, MissedAddRequestsOnlyTheUpdatingOwnerOnceAndRestoresClicks)
+{
+    constexpr UINT kCallback = WM_APP + 37;
+    const UINT created = RegisterWindowMessageW(L"TaskbarCreated");
+    ASSERT_NE(created, 0u);
+    WNDCLASSW wc{};
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"AtriumTrayOwnerTest";
+    wc.lpfnWndProc = [](HWND h, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
+        if (msg == kCallback && w == 3) {
+            SetWindowLongPtrW(h, GWLP_USERDATA, l);
+            return 0;
+        }
+        return DefWindowProcW(h, msg, w, l);
+    };
+    ASSERT_TRUE(RegisterClassW(&wc));
+    HWND owner = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    ASSERT_NE(owner, nullptr);
+    {
+        // Keep the host off the desktop. The owner and its message queue are real.
+        TrayHost host(nullptr, WM_APP, 0, INFINITE);
+        const std::wstring key = L"test:owner";
+        auto record = [&](DWORD message, UINT flags, UINT callback = 0) { TrayHostTestAccess::Record(host, owner, key, 3, message, flags, callback); };
+        record(NIM_MODIFY, NIF_ICON);
+        record(NIM_MODIFY, NIF_ICON);
+        EXPECT_EQ(host.Send(key, tray::HostAction::Open, {}), HostSendStatus::NotSent);
+        MSG msg{};
+        EXPECT_TRUE(PeekMessageW(&msg, owner, created, created, PM_REMOVE));
+        EXPECT_FALSE(PeekMessageW(&msg, owner, created, created, PM_REMOVE));
+        record(NIM_ADD, NIF_ICON | NIF_MESSAGE, kCallback);
+        record(NIM_MODIFY, NIF_ICON);
+        EXPECT_EQ(host.Send(key, tray::HostAction::Open, {}), HostSendStatus::Sent);
+        EXPECT_EQ(GetWindowLongPtrW(owner, GWLP_USERDATA), WM_LBUTTONUP);
+        record(NIM_DELETE, 0);
+        record(NIM_MODIFY, NIF_ICON); // The original owner can use the remembered callback.
+        EXPECT_FALSE(PeekMessageW(&msg, owner, created, created, PM_REMOVE));
+        EXPECT_EQ(host.Send(key, tray::HostAction::Right, {}), HostSendStatus::Sent);
+        EXPECT_EQ(GetWindowLongPtrW(owner, GWLP_USERDATA), WM_RBUTTONUP);
+        record(NIM_DELETE, 0);
+        TrayHostTestAccess::Record(host, owner, L"test:passive", 4, NIM_ADD, NIF_ICON, 0);
+        TrayHostTestAccess::Record(host, owner, L"test:passive", 4, NIM_MODIFY, NIF_ICON, 0);
+        TrayHostTestAccess::Record(host, owner, L"test:explicit", 5, NIM_MODIFY, NIF_ICON | NIF_MESSAGE, 0);
+        EXPECT_FALSE(PeekMessageW(&msg, owner, created, created, PM_REMOVE));
+    }
+    DestroyWindow(owner);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
 
 TEST(TrayHostExitTest, StartAllBackYieldPolicy)
 {

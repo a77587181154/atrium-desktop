@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "shell/drop_paths.h"
 #include "shell/task_model.h"
+#include "shell/task_view.h"
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
 #include "taskbar_volume_gesture.h"
@@ -256,7 +257,7 @@ private:
     static constexpr UINT_PTR kAudioFeedbackTimer = 9;
     static constexpr UINT WM_BAR_LAYOUT = WM_APP + 0x71; // defer DPI relayout until SetWindowPos returns
     static constexpr UINT_PTR kTooltipTimer = 1, kFileHoverTimer = 2, kGuardTimer = 3, kSlideTimer = 4, kPointerTimer = 5, kDisplayTimer = 6, kCoverTimer = 7,
-                              kNearTimer = 8, kRenderWatchTimer = 10, kAppBarRemoveTimer = 11, kTouchHoldTimer = 12;
+                              kNearTimer = 8, kRenderWatchTimer = 10, kAppBarRemoveTimer = 11, kTouchHoldTimer = 12, kTaskViewTimer = 13;
     static constexpr UINT kGuardMs = 1000, kPointerMs = 50, kNearMs = 16, kNearIdleMs = 80, kCoverMs = 50, kRenderWatchMs = 1000, kTouchHoldMs = 550;
     static constexpr ULONGLONG kRenderHangMs = 3000; // a pass this late: the render thread is stuck (#364, #367's 5 s present)
     static constexpr UINT kTooltipDelayMs = UINT(design::kControlTooltipDelay), kPreviewSwapMs = 60, kFileHoverDelayMs = 600;
@@ -382,6 +383,7 @@ private:
     void GuardStacking(const wchar_t* why);
     RECT BarOverlapZone() const;
     bool ScanMonitorCover(bool checkAppCover, bool checkBarOverlap, bool checkMeetingToolbar) const;
+    void UpdateTaskView();
     void UpdateCover();    // this monitor's top app is maximized or full screen, regardless of focus
     void UpdateAutoHide(); // tucks the bar away or brings it up
     void WatchPointer();   // while covered: the screen's bottom edge brings the bar up, leaving it lets it go
@@ -475,6 +477,7 @@ private:
     // Auto-hide: `covered_` by a maximized or full-screen app, `revealed_` by
     // the pointer; `tucked_` slides the bar off the screen, after which its
     // windows are hidden (`slidOut_`).
+    TaskViewFocus taskView_;
     bool aside_ = false;
     bool covered_ = false, revealed_ = false, revealedOverGame_ = false, tucked_ = false, slidOut_ = false;
     EdgeDwellState edgeDwell_;

@@ -38,6 +38,30 @@ TEST(LyricRenderTest, ImmersiveLightFollowsCoverAndMusic)
     EXPECT_EQ(render(red, 1, 0).a, 0);
 }
 
+TEST(LyricRenderTest, LineWidthTracksTheSongLineStyleAndScale)
+{
+    LyricStage stage;
+    auto lyrics = std::make_shared<Lyrics>();
+    lyrics->lines.push_back({LyricLine::Kind::Sung, 0, 2000, {{0, 2000, L"one"}}});
+    lyrics->lines.push_back({LyricLine::Kind::Sung, 2000, 4000, {{2000, 4000, L"a longer line"}}});
+    stage.SetLyrics(lyrics);
+    const float width = stage.Width(0, 1);
+    ASSERT_GT(width, 0);
+    EXPECT_EQ(stage.Width(1000, 1), width);
+    EXPECT_GT(stage.Width(2500, 1), width);
+    EXPECT_EQ(stage.Width(0, 1), width);
+    stage.SetStyle({.size = 26});
+    EXPECT_GT(stage.Width(0, 1), width);
+    LyricStage reference;
+    reference.SetLyrics(lyrics);
+    reference.SetStyle({.size = 26});
+    EXPECT_EQ(stage.Width(0, 1.5f), reference.Width(0, 1.5f));
+    auto other = std::make_shared<Lyrics>();
+    other->lines.push_back(lyrics->lines.back());
+    stage.SetLyrics(other);
+    EXPECT_GT(stage.Width(0, 1.5f), reference.Width(0, 1.5f));
+}
+
 TEST(LyricRenderTest, FlowAndSkylineDrawAndRestoreTheTarget)
 {
     const Gpu gpu = Gpu::ForWarp();
@@ -81,6 +105,13 @@ TEST(LyricRenderTest, FlowAndSkylineDrawAndRestoreTheTarget)
         c.now += 32;
         target.d2d->BeginDraw();
         stage.Paint(c, 16, 80, 70, 500, false, ink);
+        ASSERT_HRESULT_SUCCEEDED(target.d2d->EndDraw());
+        stage.ReleaseDevice();
+        EXPECT_EQ(stage.Current(), lyrics);
+        target.d2d->BeginDraw();
+        target.d2d->Clear();
+        c.now += 32;
+        EXPECT_EQ(stage.Paint(c, 16, kWidth - 16, 70, 500, false, ink), 0);
         ASSERT_HRESULT_SUCCEEDED(target.d2d->EndDraw());
     }
 }
