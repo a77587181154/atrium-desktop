@@ -1,6 +1,7 @@
 #include "warp_harness.h"
 
 #include "bar_edge.h"
+#include "ui/snapshot_rows.h"
 #include "ui/surface.h"
 
 #include <algorithm>
@@ -191,6 +192,26 @@ winrt::com_ptr<ID3D11Texture2D> MakeSolidFp16Texture(const Gpu& gpu, int width, 
     winrt::com_ptr<ID3D11Texture2D> tex;
     winrt::check_hresult(gpu.device->CreateTexture2D(&td, &init, tex.put()));
     return tex;
+}
+
+TEST(GlassRenderTest, LargeFlightKeepsItsThumbnailAndShadowWithoutKeepingTwoLargeBitmaps)
+{
+    const Gpu gpu = Gpu::ForWarp();
+    auto target = atrium::render_test::CreateWarpD2dTarget(gpu, 128, 64);
+    atrium::Surface surface(GetModuleHandleW(nullptr), L"Atrium flight cache", false);
+    atrium::Canvas c(surface, target.d2d.get(), 1.f);
+    const atrium::IconImage thumbnail(400, 250, std::vector<uint8_t>(400 * 250 * 4, 255));
+    const auto rows = atrium::SnapshotRows::Pack({3204, 2004, std::vector<uint8_t>(3204 * 2004 * 4, 255)});
+    ASSERT_TRUE(rows);
+    c.WarmImage(L"thumbnail", thumbnail);
+    c.WarmImage(L"large", {}, rows.get());
+    c.WarmImage(L"shadow", thumbnail);
+    EXPECT_TRUE(c.Cached(L"large"));
+    EXPECT_TRUE(c.Cached(L"thumbnail"));
+    EXPECT_TRUE(c.Cached(L"shadow"));
+    c.WarmImage(L"next", {}, rows.get());
+    EXPECT_TRUE(c.Cached(L"next"));
+    EXPECT_FALSE(c.Cached(L"large"));
 }
 
 TEST(GlassRenderTest, AppNamesStayReadableAcrossLightAndDarkWindows)

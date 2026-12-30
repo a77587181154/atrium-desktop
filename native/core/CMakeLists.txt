@@ -196,6 +196,7 @@ add_library(atrium_core_lib STATIC
     ui/stage_min_intercept.cpp
     ui/stage_rules.cpp
     ui/stage_windows.cpp
+    ui/snapshot_rows.cpp
     ui/window_snapshot.cpp
     shell/weather.cpp
     shell/bluetooth_audio.cpp
@@ -219,6 +220,7 @@ add_library(atrium_core_lib STATIC
     shell/toast_activation.cpp
     shell/usb_volume.cpp
     render/bar_painter.cpp
+    render/bar_text.cpp
     render/bar_extras_painter.cpp
     render/battery_glyph.cpp
     render/paint.cpp
